@@ -4,7 +4,7 @@
    distante hebdomadaire) + rappel hebdomadaire de sauvegarde.
    ========================================================================== */
 
-import { STORES, dbGetAll, dbAdd, dbPut, dbBulkPut, exportAllData, importAllData, getSetting, setSetting, assertOwner } from './db.js';
+import { STORES, dbGetAll, dbAdd, dbPut, dbBulkPut, dbWriteBatch, exportAllData, importAllData, getSetting, setSetting, assertOwner } from './db.js';
 import { getEnrichedTransactions, guessCategoryId } from './ledger.js';
 import { ASSET_CLASSES, ENTRY_TYPE_LABELS } from './modules/investments.js';
 import { uuid, todayISO, currentMonthKey, downloadFile, readFileAsText, showToast, safeNumber, compressImageBlob, intlLocale, escapeHtml, ZERO_DECIMAL_CURRENCIES } from './utils.js';
@@ -502,7 +502,10 @@ export async function importDjignanCsvRows(rows) {
   const wallets = await dbGetAll(STORES.WALLETS);
   const categories = await dbGetAll(STORES.CATEGORIES);
   const existingTransactions = await dbGetAll(STORES.TRANSACTIONS);
-  let walletsChanged = false, categoriesChanged = false;
+  // Ce que l'import CRÉE (portefeuilles, catégories, transactions) est écrit à la fin en UN SEUL lot atomique (dbWriteBatch) : avant, chaque transaction
+  // s'écrivait seule et les portefeuilles/catégories créés par l'import en dernier — un import interrompu (quota plein, onglet tué) laissait des
+  // transactions rattachées à un portefeuille jamais écrit, invisibles. Maintenant tout ou rien, et bien plus rapide (une transaction IndexedDB).
+  const newWallets = [], newCategories = [], newTransactions = [];
 
   function findOrCreateWallet(name, currency) {
     if (!name) return null;
@@ -513,7 +516,7 @@ export async function importDjignanCsvRows(rows) {
       // ici une colonne devise malveillante/corrompue atterrirait telle quelle dans wallet.currency.
       const safeCurrency = (currency || 'EUR').toString().toUpperCase().slice(0, 3) || 'EUR';
       w = { id: uuid(), name, type: 'bank', currency: safeCurrency, initialBalance: 0, archived: false, createdAt: new Date().toISOString() };
-      wallets.push(w); walletsChanged = true;
+      wallets.push(w); newWallets.push(w);
     }
     return w;
   }
@@ -522,12 +525,12 @@ export async function importDjignanCsvRows(rows) {
     let c = categories.find((x) => x.type === type && x.name.toLowerCase() === name.toLowerCase());
     if (!c) {
       c = { id: uuid(), name, type, parentId: null, createdAt: new Date().toISOString() };
-      categories.push(c); categoriesChanged = true;
+      categories.push(c); newCategories.push(c);
     }
     return c;
   }
 
-  let imported = 0, skipped = 0;
+  let skipped = 0;
   for (const cols of rows) {
     const [date, type, walletName, targetWalletName, categoryName, amountStr, currency, note, reconciledStr] = cols;
     if (!['income', 'expense', 'transfer'].includes(type)) continue;
@@ -550,14 +553,16 @@ export async function importDjignanCsvRows(rows) {
       createdAt: new Date().toISOString(),
     };
     if (isDuplicateTransaction(existingTransactions, tx)) { skipped++; continue; }
-    await dbAdd(STORES.TRANSACTIONS, tx);
     existingTransactions.push(tx);
-    imported++;
+    newTransactions.push(tx);
   }
-  if (walletsChanged) await dbBulkPut(STORES.WALLETS, wallets);
-  if (categoriesChanged) await dbBulkPut(STORES.CATEGORIES, categories);
+  await dbWriteBatch([
+    ...newWallets.map((value) => ({ store: STORES.WALLETS, type: 'put', value })),
+    ...newCategories.map((value) => ({ store: STORES.CATEGORIES, type: 'put', value })),
+    ...newTransactions.map((value) => ({ store: STORES.TRANSACTIONS, type: 'add', value })),
+  ]);
   notifyDataChanged('all');
-  return { imported, skipped };
+  return { imported: newTransactions.length, skipped };
 }
 
 /** Plafond d'un montant importé : au-delà c'est une erreur de colonne ou un fichier forgé (un seul
@@ -638,7 +643,9 @@ export async function importGenericCsvRows(rows, mapping) {
 
   // Une devise sans décimales (F CFA…) : « 15.000 » ne peut être que 15 000 ; une devise à décimales : le doute est compté et signalé (`ambiguous`).
   const numberContext = { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(wallet.currency), ambiguous: 0 };
-  let imported = 0, skipped = 0, invalid = 0, ambiguous = 0;
+  // Toutes les lignes lues sont écrites à la fin en UN SEUL lot atomique (voir importDjignanCsvRows) : tout ou rien, et bien plus rapide.
+  const newTransactions = [];
+  let skipped = 0, invalid = 0, ambiguous = 0;
   for (const cols of rows) {
     const date = parseFlexibleDate(cols[mapping.dateCol]);
     if (!date) { invalid++; continue; }
@@ -666,13 +673,13 @@ export async function importGenericCsvRows(rows, mapping) {
       reconciled: false, createdAt: new Date().toISOString(),
     };
     if (isDuplicateTransaction(allTransactions, tx)) { skipped++; continue; }
-    await dbAdd(STORES.TRANSACTIONS, tx);
     allTransactions.push(tx);
-    imported++;
+    newTransactions.push(tx);
     if (numberContext.ambiguous > doubtBefore) ambiguous++;
   }
+  await dbWriteBatch(newTransactions.map((value) => ({ store: STORES.TRANSACTIONS, type: 'add', value })));
   notifyDataChanged('all');
-  return { imported, skipped, invalid, ambiguous };
+  return { imported: newTransactions.length, skipped, invalid, ambiguous };
 }
 
 /* ---------- Sauvegarde automatique locale (File System Access API) ----------

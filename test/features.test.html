@@ -1426,6 +1426,27 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   eq('import (relevé) : en euros, « 15.000 » reste 15 mais l\'import signale 1 montant douteux', [await impTx('w-imp-eur'), rEur.imported, rEur.ambiguous], [[['income', 15], ['expense', 1234567], ['income', 12.5]], 3, 1]);
   for (const x of await dbGetAll(STORES.TRANSACTIONS)) if (x.walletId === 'w-imp-xof' || x.walletId === 'w-imp-eur') await dbx.dbDelete(STORES.TRANSACTIONS, x.id);
   await dbx.dbDelete(STORES.WALLETS, 'w-imp-xof'); await dbx.dbDelete(STORES.WALLETS, 'w-imp-eur');
+  // Import au format Djignan : portefeuilles, catégories et transactions écrits en un seul lot (tout ou rien), jamais de transaction sans portefeuille
+  const { importDjignanCsvRows: importDjignan } = await import('../js/backup.js');
+  const djRows = [
+    ['2026-11-05', 'expense', 'Banque Neuve', '', 'Courses', '1500', 'XOF', 'pain', 'non'],
+    ['2026-11-06', 'income', 'Banque Neuve', '', 'Salaire', '300000', 'XOF', '', 'oui'],
+    ['2026-11-07', 'transfer', 'Banque Neuve', 'Caisse Neuve', '', '500', 'XOF', '', ''],
+    ['2026-11-05', 'expense', 'Banque Neuve', '', 'Courses', '1500', 'XOF', 'pain', 'non'],
+    ['2026-11-08', 'expense', 'Banque Neuve', '', 'Courses', 'abc', 'XOF', 'ignorée', ''],
+  ];
+  const djResult = await importDjignan(djRows);
+  const walletsAfter = await dbGetAll(STORES.WALLETS);
+  const newNames = walletsAfter.filter((w) => ['Banque Neuve', 'Caisse Neuve'].includes(w.name));
+  const djTx = (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => newNames.some((w) => w.id === x.walletId));
+  const djCats = (await dbGetAll(STORES.CATEGORIES)).filter((c) => ['Courses', 'Salaire'].includes(c.name));
+  eq('import Djignan : 3 lignes importées, le doublon et la ligne illisible ignorés', [djResult.imported, djResult.skipped, djTx.length], [3, 1, 3]);
+  eq('import Djignan : les deux portefeuilles et les deux catégories créés existent, une seule fois chacun', [newNames.length, djCats.map((c) => [c.name, c.type]).sort()], [2, [['Courses', 'expense'], ['Salaire', 'income']]]);
+  ok('import Djignan : chaque transaction importée pointe vers un portefeuille qui existe', djTx.every((x) => walletsAfter.some((w) => w.id === x.walletId) && (!x.targetWalletId || walletsAfter.some((w) => w.id === x.targetWalletId))));
+  eq('import Djignan : « oui » = pointée, devise XOF des portefeuilles créés', [djTx.find((x) => x.type === 'income').reconciled, djTx.find((x) => x.type === 'expense').reconciled, [...new Set(newNames.map((w) => w.currency))]], [true, false, ['XOF']]);
+  for (const x of djTx) await dbx.dbDelete(STORES.TRANSACTIONS, x.id);
+  for (const w of newNames) await dbx.dbDelete(STORES.WALLETS, w.id);
+  for (const c of djCats) await dbx.dbDelete(STORES.CATEGORIES, c.id);
 }
 
 // ---------- Lot 2 : sauvegarde vérifiée (empreinte, relecture, vérification à blanc) ----------
