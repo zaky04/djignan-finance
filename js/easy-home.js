@@ -19,7 +19,7 @@
 import { STORES, dbGetAll, dbAdd, dbPut, dbDelete, logAudit, getSetting, setSetting } from './db.js';
 import {
   computeNetWorthComposition, computeEndOfMonthForecast, computeBudgetVsActual, computeSafeToSpend,
-  getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions,
+  getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds,
 } from './ledger.js';
 import { recordTemplateNow, undoRecordedTemplate, pastOrTodayISO } from './quick-templates.js';
 import {
@@ -170,6 +170,9 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
   const kind = isTransfer ? t('Déplacé') : tx.type === 'income' ? t('Reçu') : t('Dépensé');
   const linked = isLinkedTransaction(tx);
   const origin = linked && goToView ? linkedOrigin(tx) : null;
+  // Dépense exceptionnelle : la case de l'opération l'emporte, sinon elle suit sa catégorie (comme ledger.js, markExceptionalTransactions).
+  const categoryDefaultExceptional = !!tx.categoryId && exceptionalCategoryIds(categories).has(tx.categoryId);
+  const isExceptional = tx.type === 'expense' && (typeof tx.exceptional === 'boolean' ? tx.exceptional : categoryDefaultExceptional);
   const modal = openModal(`
     <div class="easy-summary">
       <div class="easy-summary-kind ${isTransfer ? '' : tx.type === 'income' ? 'pos' : 'neg'}">${icon(isTransfer ? 'swap' : tx.type === 'income' ? 'arrowDown' : 'arrowUp', 30)} ${escapeHtml(kind)}</div>
@@ -182,6 +185,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(wallet?.name || '—')}</div>`}
       <div class="easy-summary-line">${icon('history', 22)} ${escapeHtml(formatDate(tx.date))}</div>
       ${tx.note ? `<div class="easy-summary-line">${icon('edit', 22)} ${escapeHtml(tx.note)}</div>` : ''}
+      ${isExceptional ? `<div class="easy-summary-line">${icon('star', 22)} ${escapeHtml(t('Dépense exceptionnelle (hors suivi mensuel)'))}</div>` : ''}
     </div>
     ${linked ? `<p class="easy-hint">${escapeHtml(t("Cette opération est liée à un prêt, un investissement, une tontine ou une dépense partagée : pour la supprimer, supprimez l'élément d'origine."))}</p>` : ''}
     <div class="easy-actions easy-actions-stack">
@@ -191,12 +195,23 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       ${linked || !isTransfer || transferFixChoices(tx, wallets).length < 2 ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-wallets">${icon('swap', 24)} ${escapeHtml(t('Corriger les portefeuilles'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-day">${icon('history', 24)} ${escapeHtml(t('Corriger le jour'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-note">${icon('edit', 24)} ${escapeHtml(tx.note ? t('Corriger la note') : t('Ajouter une note'))}</button>`}
+      ${linked || tx.type !== 'expense' ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-exceptional">${icon('star', 24)} ${escapeHtml(isExceptional ? t('Remettre dans le suivi du mois') : t('Marquer comme exceptionnelle'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-danger easy-btn" id="easy-tx-delete">${icon('trash', 24)} ${escapeHtml(t('Supprimer cette opération'))}</button>`}
       ${origin ? `<button type="button" class="btn btn-primary easy-btn" id="easy-tx-origin">${icon('ledger', 24)} ${escapeHtml(t('Aller à « {name} »', { name: t(origin.name) }))}</button>` : ''}
       <button type="button" class="btn btn-ghost easy-btn" id="easy-tx-close">${escapeHtml(t('Fermer'))}</button>
     </div>`, { title: t('Cette opération') });
   modal.el.querySelector('.modal-card').classList.add('easy-modal');
   modal.el.querySelector('#easy-tx-close').addEventListener('click', () => modal.close());
+  modal.el.querySelector('#easy-tx-exceptional')?.addEventListener('click', async () => {
+    const next = !isExceptional;
+    modal.close();
+    // On ne garde un choix explicite que s'il diffère de la catégorie (sinon l'opération la suit à nouveau : « undefined » retire le champ).
+    await saveTxCorrection(tx, { exceptional: next === categoryDefaultExceptional ? undefined : next }, {
+      auditNote: next ? t("Marquée exceptionnelle depuis l'accueil facile") : t("Remise dans le suivi du mois depuis l'accueil facile"),
+      doneMsg: next ? t('Dépense marquée exceptionnelle.') : t('Dépense remise dans le suivi du mois.'),
+      failMsg: t("L'opération n'a pas pu être changée."), onChange,
+    });
+  });
   modal.el.querySelector('#easy-tx-origin')?.addEventListener('click', () => {
     // Ferme aussi la liste des opérations si le détail vient d'elle, puis ouvre l'écran où l'opération d'origine se gère.
     document.querySelectorAll('#modal-root .modal-close').forEach((b) => b.click());
@@ -280,6 +295,7 @@ export function openEasyAmountFix(tx, cur, { onChange = null } = {}) {
 async function saveTxCorrection(tx, patch, { auditNote, doneMsg, failMsg, onChange = null }) {
   const before = { ...tx };
   const after = { ...tx, ...patch };
+  for (const key of Object.keys(patch)) if (patch[key] === undefined) delete after[key]; // « undefined » = retirer le champ
   try {
     await dbPut(STORES.TRANSACTIONS, after);
   } catch (err) {
@@ -634,7 +650,11 @@ export async function openEasyEntry(type) {
   const categories = allCategories.filter((c) => c.type === type && !c.parentId)
     .sort((a, b) => (usage.get(b.id) || 0) - (usage.get(a.id) || 0) || a.name.localeCompare(b.name));
 
-  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '' };
+  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null };
+  // Dépense exceptionnelle (hors suivi mensuel) : suit la catégorie tant qu'on n'y touche pas ; on n'enregistre un choix que s'il en diffère.
+  const exceptionalIds = exceptionalCategoryIds(allCategories);
+  const categoryIsExceptional = () => !!state.categoryId && exceptionalIds.has(state.categoryId);
+  const isExceptionalNow = () => state.exceptional ?? categoryIsExceptional();
   const MAX_PHOTO_BYTES = 15 * 1024 * 1024; // même plafond que le partage entrant (sw.js) : au-delà, la photo n'est pas gardée
   const setPhoto = (blob) => { if (state.photoUrl) URL.revokeObjectURL(state.photoUrl); state.photo = blob; state.photoUrl = blob ? URL.createObjectURL(blob) : ''; };
   const wallet = () => wallets.find((w) => w.id === state.walletId);
@@ -747,6 +767,7 @@ export async function openEasyEntry(type) {
       <div class="easy-actions"><button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button></div>`;
     body.querySelectorAll('[data-cat]').forEach((btn) => btn.addEventListener('click', () => {
       state.categoryId = btn.dataset.cat || null;
+      state.exceptional = null; // le choix suit la nouvelle catégorie
       go('confirm');
     }));
     body.querySelector('#easy-back').addEventListener('click', () => go('amount'));
@@ -777,6 +798,9 @@ export async function openEasyEntry(type) {
         </div>
         <input type="date" id="easy-day-input" class="easy-day-input" max="${todayISO()}" value="${state.date}" hidden aria-label="${escapeHtml(t('Choisir le jour'))}">
       </div>
+      ${type === 'expense' ? `<div class="easy-exceptional">
+        <button type="button" class="btn easy-btn ${isExceptionalNow() ? 'btn-primary' : 'btn-ghost'}" id="easy-exceptional" aria-pressed="${isExceptionalNow()}">${icon(isExceptionalNow() ? 'check' : 'plus', 22)} ${escapeHtml(t('Dépense exceptionnelle (hors suivi mensuel)'))}</button>
+      </div>` : ''}
       <div class="easy-extras ${isTransfer ? 'is-single' : ''}">
       <div class="easy-note">
         <button type="button" class="btn btn-ghost easy-btn" id="easy-note-toggle" ${state.note ? 'hidden' : ''}>${icon('edit', 22)} ${t('Ajouter une note')}</button>
@@ -846,6 +870,12 @@ export async function openEasyEntry(type) {
     body.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => chooseDay(b.dataset.day)));
     body.querySelector('#easy-day-other').addEventListener('click', () => { dayInput.hidden = false; if (dayInput.showPicker) { try { dayInput.showPicker(); } catch { dayInput.focus(); } } else dayInput.focus(); });
     dayInput.addEventListener('change', () => { if (dayInput.value) chooseDay(dayInput.value); });
+    // Dépense exceptionnelle (voyage, école, cérémonie…) : sort du suivi mensuel. Un toucher bascule ; revenir à la valeur de la catégorie = la suivre à nouveau.
+    body.querySelector('#easy-exceptional')?.addEventListener('click', () => {
+      const next = !isExceptionalNow();
+      state.exceptional = next === categoryIsExceptional() ? null : next;
+      renderConfirmStep(body);
+    });
     // Photo facultative du justificatif (ticket, facture) : prise avec l'appareil photo ou choisie dans la galerie, réduite avant d'être gardée.
     // Comme la note, elle reste si l'on change le jour ou corrige le montant, et rien n'apparaît pour qui n'en veut pas.
     const photoInput = body.querySelector('#easy-photo-input');
@@ -889,6 +919,7 @@ export async function openEasyEntry(type) {
       const record = await recordTemplateNow({
         type, walletId: state.walletId, targetWalletId: isTransfer ? state.targetId : null, categoryId: isTransfer ? null : state.categoryId,
         amount: n, note: state.note.trim(), date: state.date, receiptBlob: isTransfer ? null : state.photo,
+        exceptional: type === 'expense' && state.exceptional !== null ? state.exceptional : undefined,
       });
       if (!record) {
         saveBtn.disabled = false;

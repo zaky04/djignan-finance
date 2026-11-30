@@ -622,6 +622,29 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   press('#easy-save'); await new Promise((r) => setTimeout(r, 400));
   const without = await rowOf(8);
   eq('saisie guidée (photo) : photo retirée ou jamais ajoutée → aucune photo enregistrée', [without.receiptBlob, without.receiptOptimized], [undefined, undefined]);
+  // Dépense exceptionnelle (hors suivi mensuel) : bouton à l'écran « C'est bon ? », suit la catégorie tant qu'on n'y touche pas
+  await dbAdd(STORES.CATEGORIES, { id: 'c-e2', name: 'Cérémonie', type: 'expense', parentId: null, exceptional: true, createdAt: '2026-01-01T00:00:00.000Z' });
+  await openEasyEntry('expense'); press('[data-key="9"]'); press('#easy-next'); press('[data-cat="c-e1"]');
+  eq('saisie guidée (exceptionnelle) : le bouton est proposé, éteint pour une catégorie ordinaire', [!!modalRoot.querySelector('#easy-exceptional'), modalRoot.querySelector('#easy-exceptional').getAttribute('aria-pressed')], [true, 'false']);
+  press('#easy-exceptional');
+  eq('saisie guidée (exceptionnelle) : un toucher l\'allume', modalRoot.querySelector('#easy-exceptional').getAttribute('aria-pressed'), 'true');
+  press('#easy-save'); await new Promise((r) => setTimeout(r, 400));
+  eq('saisie guidée (exceptionnelle) : la dépense est enregistrée « exceptionnelle » (choix explicite)', (await rowOf(9)).exceptional, true);
+  await openEasyEntry('expense'); press('[data-key="1"]'); press('[data-key="0"]'); press('#easy-next'); press('[data-cat="c-e2"]');
+  eq('saisie guidée (exceptionnelle) : une catégorie exceptionnelle allume le bouton d\'office', modalRoot.querySelector('#easy-exceptional').getAttribute('aria-pressed'), 'true');
+  press('#easy-save'); await new Promise((r) => setTimeout(r, 400));
+  eq('saisie guidée (exceptionnelle) : sans y toucher, aucun choix n\'est enregistré (la dépense suit sa catégorie)', 'exceptional' in (await rowOf(10)), false);
+  await openEasyEntry('expense'); press('[data-key="1"]'); press('[data-key="1"]'); press('#easy-next'); press('[data-cat="c-e2"]');
+  press('#easy-exceptional');
+  eq('saisie guidée (exceptionnelle) : on peut l\'éteindre malgré la catégorie', modalRoot.querySelector('#easy-exceptional').getAttribute('aria-pressed'), 'false');
+  press('#easy-save'); await new Promise((r) => setTimeout(r, 400));
+  eq('saisie guidée (exceptionnelle) : le choix contraire à la catégorie est enregistré (false)', (await rowOf(11)).exceptional, false);
+  {
+    const { recordTemplateNow: rec } = await import('../js/quick-templates.js');
+    const inc = await rec({ type: 'income', walletId: 'w-e1', categoryId: null, amount: 3, exceptional: true });
+    ok('saisie guidée (exceptionnelle) : sans effet sur une recette', !!inc && !('exceptional' in inc));
+    await (await import('../js/db.js')).dbDelete(STORES.TRANSACTIONS, inc.id);
+  }
   // Déplacer de l'argent entre deux portefeuilles (saisie guidée)
   const { getWalletBalance: balanceOf } = await import('../js/ledger.js');
   const { recordTemplateNow: record } = await import('../js/quick-templates.js');
@@ -1208,6 +1231,36 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     modalRoot.innerHTML = '';
     await dbMod.dbDelete(STORES.TRANSACTIONS, 'tx-tf');
     for (const id of ['w-tf1', 'w-tf2', 'w-tf3', 'w-tf-old', 'w-tf-eur']) await dbMod.dbDelete(STORES.WALLETS, id);
+    // Dépense exceptionnelle depuis le détail : un toucher bascule, annulable ; revenir à la valeur de la catégorie retire le choix explicite
+    const exBase = { type: 'expense', walletId: 'w-e1', targetWalletId: null, amount: 1234, date: new Date().toISOString().slice(0, 10), note: '', tags: [], reconciled: false, createdAt: '2026-01-03T00:00:00.000Z' };
+    await dbAdd(STORES.TRANSACTIONS, { ...exBase, id: 'tx-ex1', categoryId: 'c-e1' });
+    await dbAdd(STORES.TRANSACTIONS, { ...exBase, id: 'tx-ex2', categoryId: 'c-e2', amount: 1235 });
+    await dbAdd(STORES.TRANSACTIONS, { ...exBase, id: 'tx-ex3', type: 'income', categoryId: null, amount: 1236 });
+    const exRow = async (id) => (await dbGetAll(STORES.TRANSACTIONS)).find((x) => x.id === id);
+    await openEasyTxDetail('tx-ex1'); await wait(200);
+    ok('exceptionnelle : le détail d\'une dépense ordinaire propose « Marquer comme exceptionnelle »', modalRoot.querySelector('#easy-tx-exceptional')?.textContent.includes('Marquer comme exceptionnelle') && !modalRoot.querySelector('.easy-summary').textContent.includes('hors suivi mensuel'));
+    toastBox.textContent = '';
+    modalRoot.querySelector('#easy-tx-exceptional').click(); await wait(600);
+    const ex1 = await exRow('tx-ex1');
+    eq('exceptionnelle : marquer enregistre le choix (true), le reste est intact', [ex1.exceptional, ex1.amount, ex1.categoryId, ex1.walletId, ex1.date], [true, 1234, 'c-e1', 'w-e1', exBase.date]);
+    ok('exceptionnelle : message affiché et trace « update » au journal d\'audit', toastBox.textContent.includes('marquée exceptionnelle') && (await dbGetAll(STORES.AUDIT_LOG)).some((a) => a.action === 'update' && a.entityId === 'tx-ex1' && a.after?.exceptional === true));
+    [...toastBox.querySelectorAll('button')].find((b) => b.textContent.includes('Annuler'))?.click(); await wait(500);
+    eq('exceptionnelle : « Annuler » retire le choix', 'exceptional' in (await exRow('tx-ex1')), false);
+    modalRoot.innerHTML = '';
+    await openEasyTxDetail('tx-ex2'); await wait(200);
+    ok('exceptionnelle : une dépense d\'une catégorie exceptionnelle l\'affiche et propose de la remettre dans le suivi', modalRoot.querySelector('#easy-tx-exceptional')?.textContent.includes('Remettre dans le suivi') && modalRoot.querySelector('.easy-summary').textContent.includes('hors suivi mensuel'));
+    modalRoot.querySelector('#easy-tx-exceptional').click(); await wait(600);
+    eq('exceptionnelle : la sortir du suivi exceptionnel contre sa catégorie enregistre false', (await exRow('tx-ex2')).exceptional, false);
+    modalRoot.innerHTML = '';
+    await openEasyTxDetail('tx-ex2'); await wait(200);
+    ok('exceptionnelle : après ça, elle est ordinaire et propose « Marquer comme exceptionnelle »', modalRoot.querySelector('#easy-tx-exceptional')?.textContent.includes('Marquer comme exceptionnelle'));
+    modalRoot.querySelector('#easy-tx-exceptional').click(); await wait(600);
+    eq('exceptionnelle : revenir à la valeur de la catégorie retire le choix explicite', 'exceptional' in (await exRow('tx-ex2')), false);
+    modalRoot.innerHTML = '';
+    await openEasyTxDetail('tx-ex3'); await wait(200);
+    ok('exceptionnelle : pas de bouton pour une recette', !modalRoot.querySelector('#easy-tx-exceptional'));
+    modalRoot.innerHTML = '';
+    for (const id of ['tx-ex1', 'tx-ex2', 'tx-ex3']) await dbMod.dbDelete(STORES.TRANSACTIONS, id);
   }
   await setSetting('easyHome', false);
   await applyEasyHome();

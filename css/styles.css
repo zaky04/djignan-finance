@@ -1135,6 +1135,8 @@ body[data-easy-home="on"] #panel-recent-transactions { display: none !important;
 .easy-extras .easy-btn { width: 100%; min-height: 56px; padding: 8px 6px; font-size: 15px; justify-content: center; text-align: center; line-height: 1.15; white-space: normal; }
 .easy-extras .easy-note-box, .easy-extras .easy-photo-box { grid-column: 1 / -1; scroll-margin-bottom: 170px; } /* garde la zone ouverte au-dessus de la barre « Enregistrer » */
 .easy-extras [hidden] { display: none !important; }
+.easy-exceptional { margin-top: 12px; }
+.easy-exceptional .easy-btn { width: 100%; min-height: 56px; padding: 8px 12px; font-size: 16px; line-height: 1.2; white-space: normal; text-align: center; }
 .easy-photo-box { display: flex; gap: 10px; align-items: center; }
 .easy-photo-box img { flex: 0 0 72px; width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: var(--surface-alt); }
 .easy-photo-box .btn { flex: 1; justify-content: center; }
