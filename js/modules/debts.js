@@ -197,6 +197,13 @@ export async function listOpenDebts(type) {
     .sort((a, b) => (a.debt.startDate || '').localeCompare(b.debt.startDate || ''));
 }
 
+/** Vrai pour un jour AAAA-MM-JJ réel qui n'est pas dans le futur. */
+function isPastOrTodayISO(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day && day <= todayISO(); // toISOString() lève sur une date invalide : testée d'abord
+}
+
 /** Corrige la NOTE et/ou l'ÉCHÉANCE d'un prêt simple encore actif (accueil facile). `patch` : `{ note }` et/ou `{ dueDate }` (`''` ou `null` = pas de date).
     Refuse (renvoie `null`) un prêt non simple, un prêt qui n'est plus actif, une date qui n'est pas un vrai jour, ou une échéance AVANT le début du prêt.
     Écrit avec `dbPut` : l'aidant reçoit `HelperRestrictedError` (le prêt existe déjà). Trace `update` au journal d'audit (avant/après).
@@ -239,6 +246,7 @@ export async function revertDebtDetails(result) {
 export async function createSimpleDebt({ type, personName, principal, currency, walletId = null, date = todayISO(), dueDate = null, note = '' }) {
   const name = String(personName || '').trim().slice(0, 60);
   if (!name || !(principal > 0) || (type !== 'debt' && type !== 'receivable')) return null;
+  if (!isPastOrTodayISO(date)) return null; // le jour du prêt : un vrai jour, jamais dans le futur (l'écran le garantit déjà, pas les autres appelants)
   let wallet = null;
   if (walletId) {
     wallet = (await dbGetAll(STORES.WALLETS)).find((w) => w.id === walletId);
@@ -272,6 +280,8 @@ export async function createSimpleDebt({ type, personName, principal, currency, 
     (renvoie `null`) un montant nul, supérieur au restant dû, une dette non simple, ou un portefeuille qui ne convient pas. */
 export async function recordSimplePayment(debt, { amount, walletId, date = todayISO(), note = '' }) {
   if (!isSimpleDebt(debt) || !(amount > 0)) return null;
+  // Le jour du remboursement : un vrai jour, ni dans le futur, ni avant le prêt qu'il rembourse.
+  if (!isPastOrTodayISO(date) || (debt.startDate && date < debt.startDate && debt.startDate <= todayISO())) return null;
   const [wallets, allPayments] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.DEBT_PAYMENTS)]);
   const wallet = wallets.find((w) => w.id === walletId);
   if (!wallet || !isDailyWallet(wallet) || wallet.currency !== debt.currency) return null;

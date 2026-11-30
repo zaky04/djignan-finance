@@ -207,7 +207,7 @@ export async function openEasyDebts(kind) {
       const picked = open[Number(btn.dataset.debt)];
       if (!isSimpleDebt(picked.debt)) { modal.close(); openPaymentModal(picked.debt); return; } // intérêts, participants… : fenêtre complète
       if (!dailyWallets.some((w) => w.currency === picked.debt.currency)) { showToast(t("Créez d'abord un portefeuille en {currency}.", { currency: picked.debt.currency })); return; }
-      Object.assign(state, { mode: 'repay', debt: picked.debt, owed: picked.owed, amount: '', walletId: null });
+      Object.assign(state, { mode: 'repay', debt: picked.debt, owed: picked.owed, amount: '', walletId: null, due: '', date: todayISO(), note: '' }); // un nouveau geste repart de zéro (note, jour)
       const usable = walletsForNow();
       if (usable.length === 1) state.walletId = usable[0].id;
       go('amount');
@@ -222,7 +222,7 @@ export async function openEasyDebts(kind) {
     body.querySelectorAll('[data-edit]').forEach((btn) => btn.addEventListener('click', () => {
       openEasyDebtFix(open[Number(btn.dataset.edit)].debt, kind, { onChange: reloadOpen });
     }));
-    body.querySelector('#easy-new').addEventListener('click', () => { Object.assign(state, { mode: 'new', debt: null, amount: '', walletId: null, noWallet: false, due: '' }); go('who'); });
+    body.querySelector('#easy-new').addEventListener('click', () => { Object.assign(state, { mode: 'new', debt: null, amount: '', walletId: null, noWallet: false, due: '', date: todayISO(), note: '' }); go('who'); });
   }
 
   /** Nouveau prêt : avec qui ? (écrit ou dicté, ou un nom déjà utilisé) */
@@ -247,18 +247,18 @@ export async function openEasyDebts(kind) {
     input.addEventListener('input', refresh);
     body.querySelectorAll('[data-name]').forEach((b) => b.addEventListener('click', () => { input.value = names[Number(b.dataset.name)]; refresh(); }));
     const micBtn = body.querySelector('#easy-who-mic');
-    let listening = null;
     micBtn?.addEventListener('click', () => {
-      if (listening) { listening.controller.stop(); return; }
+      if (noteListening) { noteListening.controller.stop(); return; }
       stopSpeaking();
-      listening = listenOnce({ lang: getLanguage(), onInterim: (text) => { input.value = text.slice(0, 60); refresh(); } });
+      const session = listenOnce({ lang: getLanguage(), onInterim: (text) => { input.value = text.slice(0, 60); refresh(); } });
+      noteListening = session; // la même variable que pour la note : une seule dictée à la fois, arrêtée aussi à la fermeture de la fenêtre
       micBtn.classList.add('is-listening'); micBtn.setAttribute('aria-pressed', 'true');
-      listening.promise.then((text) => { input.value = text.slice(0, 60); refresh(); })
+      session.promise.then((text) => { input.value = text.slice(0, 60); refresh(); })
         .catch((err) => showToast(err?.code === 'not-allowed' ? t("Le micro n'est pas autorisé : autorisez-le dans les réglages du navigateur.") : t("Je n'ai rien entendu. Réessayez ou écrivez la note.")))
-        .finally(() => { listening = null; micBtn.classList.remove('is-listening'); micBtn.setAttribute('aria-pressed', 'false'); });
+        .finally(() => { if (noteListening === session) noteListening = null; micBtn.classList.remove('is-listening'); micBtn.setAttribute('aria-pressed', 'false'); });
     });
-    body.querySelector('#easy-back')?.addEventListener('click', () => { listening?.controller.stop(); go('list'); });
-    next.addEventListener('click', () => { listening?.controller.stop(); refresh(); if (state.name) go(dailyWallets.length ? 'wallet' : 'amount'); });
+    body.querySelector('#easy-back')?.addEventListener('click', () => { noteListening?.controller.stop(); go('list'); });
+    next.addEventListener('click', () => { noteListening?.controller.stop(); refresh(); if (state.name) go(dailyWallets.length ? 'wallet' : 'amount'); });
     refresh();
   }
 
@@ -353,6 +353,7 @@ export async function openEasyDebts(kind) {
   }
 
   function renderConfirm(body) {
+    noteListening?.controller.stop(); // l'écran est redessiné : la dictée en cours s'arrête (son texte est gardé dans state.note)
     if (earliestDay() && state.date < earliestDay()) state.date = earliestDay() <= todayISO() ? earliestDay() : todayISO(); // un autre prêt a été choisi entre-temps
     const n = Number(state.amount) || 0;
     const repay = state.mode === 'repay';
@@ -429,7 +430,7 @@ export async function openEasyDebts(kind) {
       noteListening = session;
       micBtn.classList.add('is-listening');
       micBtn.setAttribute('aria-pressed', 'true');
-      session.promise.then((text) => { state.note = text.slice(0, 140); noteInput.value = state.note; })
+      session.promise.then((text) => { state.note = text.slice(0, 140); const live = stepEl.querySelector('#easy-note-input'); if (live) live.value = state.note; })
         .catch((err) => showToast(err?.code === 'not-allowed' ? t("Le micro n'est pas autorisé : autorisez-le dans les réglages du navigateur.") : t("Je n'ai rien entendu. Réessayez ou écrivez la note.")))
         .finally(() => { if (noteListening === session) noteListening = null; micBtn.classList.remove('is-listening'); micBtn.setAttribute('aria-pressed', 'false'); });
     });

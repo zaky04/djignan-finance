@@ -675,6 +675,30 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     eq('saisie guidée (étiquettes) : l\'enregistrement nettoie (espaces, doublons, non-texte, 30 caractères, dix au plus)', [tagged.tags.length, tagged.tags[0], tagged.tags[1].length], [10, 'a', 30]);
     await (await import('../js/db.js')).dbDelete(STORES.TRANSACTIONS, tagged.id);
   }
+  // Revue de code : alerte « plus que d'habitude » absente pour une dépense exceptionnelle ; choix gardé en revenant sur la même catégorie ; texte d'étiquette gardé
+  {
+    const dbm2 = await import('../js/db.js');
+    await dbAdd(STORES.CATEGORIES, { id: 'c-e3', name: 'Marché', type: 'expense', parentId: null, createdAt: '2026-01-01T00:00:00.000Z' });
+    for (let i = 0; i < 3; i++) await dbAdd(STORES.TRANSACTIONS, { id: `tx-hab${i}`, type: 'expense', walletId: 'w-e1', targetWalletId: null, categoryId: 'c-e3', amount: 100, date: isoAgo(i + 1), note: '', tags: [], reconciled: false, createdAt: `2026-01-0${i + 1}T00:00:00.000Z` });
+    await openEasyEntry('expense'); press('[data-key="5"]'); press('[data-key="000"]'); press('[data-key="0"]'); press('#easy-next'); press('[data-cat="c-e3"]');
+    await new Promise((r) => setTimeout(r, 400));
+    ok('saisie guidée (revue) : un montant 500 fois l\'habitude déclenche l\'alerte', modalRoot.querySelector('#easy-warning').textContent.includes("fois plus que d'habitude"));
+    press('#easy-exceptional'); await new Promise((r) => setTimeout(r, 400));
+    ok('saisie guidée (revue) : une fois « exceptionnelle », l\'alerte « plus que d\'habitude » disparaît', !modalRoot.querySelector('#easy-warning').textContent.includes("fois plus que d'habitude"));
+    press('#easy-fix'); press('#easy-next'); press('[data-cat="c-e3"]');
+    eq('saisie guidée (revue) : revenir sur la même catégorie garde le choix « exceptionnelle »', modalRoot.querySelector('#easy-exceptional').getAttribute('aria-pressed'), 'true');
+    press('#easy-fix'); press('#easy-next'); press('[data-cat="c-e1"]');
+    eq('saisie guidée (revue) : une autre catégorie remet le choix sur celle de la catégorie', modalRoot.querySelector('#easy-exceptional').getAttribute('aria-pressed'), 'false');
+    press('#easy-tags-toggle');
+    const draftInput = () => modalRoot.querySelector('#easy-tag-input');
+    draftInput().value = 'zz'; press('#easy-tag-add');
+    draftInput().value = 'brou'; draftInput().dispatchEvent(new Event('input', { bubbles: true }));
+    press('#easy-tags-box [data-tag="zz"]');
+    eq('saisie guidée (revue) : toucher une pastille garde le texte tapé dans le champ', draftInput().value, 'brou');
+    modalRoot.innerHTML = '';
+    for (let i = 0; i < 3; i++) await dbm2.dbDelete(STORES.TRANSACTIONS, `tx-hab${i}`);
+    await dbm2.dbDelete(STORES.CATEGORIES, 'c-e3');
+  }
   // Déplacer de l'argent entre deux portefeuilles (saisie guidée)
   const { getWalletBalance: balanceOf } = await import('../js/ledger.js');
   const { recordTemplateNow: record } = await import('../js/quick-templates.js');
@@ -903,6 +927,32 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     await deleteDebtCascade(kim.debt.id);
     eq('prêts : sans note, rien n\'est écrit (dette et versement ont une note vide)', [(await createSimpleDebt({ type: 'debt', personName: 'Nul', principal: 10, currency: 'XOF' }).then(async (r) => { const n = r.debt.note; await deleteDebtCascade(r.debt.id); return n; }))], ['']);
     modalRoot.innerHTML = '';
+    // 4 quater. Revue de code : un nouveau geste repart de zéro (note, jour) ; les dates sont validées par les fonctions elles-mêmes
+    await openEasyDebts('owe');
+    press(`[data-debt="${[...modalRoot.querySelectorAll('[data-debt]')].findIndex((b) => b.textContent.includes('Bob'))}"]`);
+    press('[data-key="1"]'); press('#easy-next');
+    if (modalRoot.querySelector('[data-wallet]')) press('[data-wallet="w-e1"]');
+    press('#easy-note-toggle');
+    const oldNote = modalRoot.querySelector('#easy-note-input'); oldNote.value = 'ancienne note'; oldNote.dispatchEvent(new Event('input', { bubbles: true }));
+    press('#easy-fix'); press('#easy-back'); // montant, puis retour à la liste
+    press('#easy-new'); typeName('Zoé'); press('#easy-next'); press('[data-wallet=""]');
+    press('[data-key="1"]'); press('#easy-next');
+    eq('prêts : un nouveau prêt ne reprend pas la note du geste précédent, et le jour est aujourd\'hui', [modalRoot.querySelector('#easy-note-input').value, modalRoot.querySelector('#easy-note-box').hidden, modalRoot.querySelector(`[data-day="${isoAgo(0)}"]`).getAttribute('aria-pressed')], ['', true, 'true']);
+    modalRoot.innerHTML = '';
+    eq('prêts : un prêt daté dans le futur ou d\'un jour impossible est refusé', [
+      await createSimpleDebt({ type: 'debt', personName: 'Futur', principal: 10, currency: 'XOF', date: isoAgo(-3) }),
+      await createSimpleDebt({ type: 'debt', personName: 'Faux', principal: 10, currency: 'XOF', date: '2026-13-45' }),
+      await createSimpleDebt({ type: 'debt', personName: 'Texte', principal: 10, currency: 'XOF', date: 'hier' }),
+    ], [null, null, null]);
+    const vieux = await createSimpleDebt({ type: 'receivable', personName: 'Vieux', principal: 100, currency: 'XOF', date: isoAgo(3) });
+    eq('prêts : un remboursement daté d\'avant le prêt, du futur ou d\'un jour impossible est refusé', [
+      await recordSimplePayment(vieux.debt, { amount: 10, walletId: 'w-e1', date: isoAgo(4) }),
+      await recordSimplePayment(vieux.debt, { amount: 10, walletId: 'w-e1', date: isoAgo(-1) }),
+      await recordSimplePayment(vieux.debt, { amount: 10, walletId: 'w-e1', date: '2026-02-30' }),
+    ], [null, null, null]);
+    const vieuxPay = await recordSimplePayment(vieux.debt, { amount: 10, walletId: 'w-e1', date: isoAgo(2) });
+    ok('prêts : un remboursement daté entre le prêt et aujourd\'hui est accepté', !!vieuxPay && vieuxPay.payment.date === isoAgo(2));
+    await deleteDebtCascade(vieux.debt.id);
     // 5. Un prêt avec intérêts ouvre la fenêtre complète
     await dbAdd(STORES.DEBTS, { id: 'd-int', type: 'receivable', personName: 'Dan', principal: 4000, currency: 'XOF', interestRate: 5, startDate: '2026-01-01', status: 'active', createdAt: '2026-01-01T00:00:00.000Z' });
     modalRoot.innerHTML = '';
@@ -1322,6 +1372,31 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     eq('étiquettes : dix au plus (la onzième est refusée avec un message)', [modalRoot.querySelectorAll('#easy-tagsfix [data-tag][aria-pressed="true"]').length, toastBox.textContent.includes('Dix étiquettes au plus')], [10, true]);
     modalRoot.innerHTML = '';
     for (const id of ['tx-tg1', 'tx-tg2', 'tx-tg3']) await dbMod.dbDelete(STORES.TRANSACTIONS, id);
+    // Revue de code : « Annuler » ne défait que le champ corrigé ; il ne ressuscite pas une opération supprimée
+    const { openEasyDayFix, openEasyNoteFix } = await import('../js/easy-home.js');
+    const undoBtn = () => [...toastBox.querySelectorAll('button')].filter((b) => b.textContent.includes('Annuler')).pop();
+    await dbAdd(STORES.TRANSACTIONS, { ...exBase, id: 'tx-ud', categoryId: 'c-e1', amount: 3000, note: '' });
+    toastBox.textContent = '';
+    openEasyDayFix(await exRow('tx-ud')); await wait(150);
+    modalRoot.querySelector(`#easy-dayfix [data-day="${isoAgo(2)}"]`).click(); await wait(100);
+    modalRoot.querySelector('#easy-dayfix-save').click(); await wait(500);
+    const undoFirst = undoBtn();
+    openEasyNoteFix(await exRow('tx-ud')); await wait(150);
+    const noteField = modalRoot.querySelector('#easy-notefix-input'); noteField.value = 'à garder'; noteField.dispatchEvent(new Event('input', { bubbles: true }));
+    modalRoot.querySelector('#easy-notefix-save').click(); await wait(500);
+    undoFirst.click(); await wait(500);
+    const udRow = await exRow('tx-ud');
+    eq('annulation : « Annuler » la première correction ne défait pas la seconde (jour remis, note gardée)', [udRow.date, udRow.note], [exBase.date, 'à garder']);
+    modalRoot.innerHTML = '';
+    toastBox.textContent = '';
+    openEasyDayFix(await exRow('tx-ud')); await wait(150);
+    modalRoot.querySelector(`#easy-dayfix [data-day="${isoAgo(1)}"]`).click(); await wait(100);
+    modalRoot.querySelector('#easy-dayfix-save').click(); await wait(500);
+    const undoLate = undoBtn();
+    await dbMod.dbDelete(STORES.TRANSACTIONS, 'tx-ud');
+    undoLate.click(); await wait(500);
+    ok('annulation : une opération supprimée entre-temps ne réapparaît pas, un message le dit', (await exRow('tx-ud')) === undefined && toastBox.textContent.includes("n'existe plus"));
+    modalRoot.innerHTML = '';
   }
   await setSetting('easyHome', false);
   await applyEasyHome();

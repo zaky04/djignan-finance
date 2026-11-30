@@ -126,12 +126,12 @@ export async function recordTemplateNow(template) {
   // Photo de justificatif facultative (saisie guidée) : déjà réduite par l'appelant, marquée comme telle (Paramètres > « Réduire les photos » ne la reproposera pas).
   if (template.receiptBlob instanceof Blob && template.receiptBlob.size > 0) { record.receiptBlob = template.receiptBlob; record.receiptOptimized = true; }
   await dbAdd(STORES.TRANSACTIONS, record);
-  await logAudit({ entityType: 'transaction', entityId: record.id, action: 'create', after: record, note: 'favori' });
+  await logAudit({ entityType: 'transaction', entityId: record.id, action: 'create', after: record, note: template.auditNote || 'favori' }); // « favori » seulement pour un vrai favori (tableau de bord)
   return record;
 }
 
 /** Annule un enregistrement créé par recordTemplateNow(). */
-export async function undoRecordedTemplate(record) {
+export async function undoRecordedTemplate(record, auditNote = 'favori (annulation)') {
   await dbDelete(STORES.TRANSACTIONS, record.id);
-  await logAudit({ entityType: 'transaction', entityId: record.id, action: 'delete', before: record, note: 'favori (annulation)' });
+  await logAudit({ entityType: 'transaction', entityId: record.id, action: 'delete', before: record, note: auditNote });
 }

@@ -312,8 +312,19 @@ async function saveTxCorrection(tx, patch, { auditNote, doneMsg, failMsg, onChan
   showToast(doneMsg, {
     actionLabel: t('Annuler'),
     onAction: async () => {
-      await dbPut(STORES.TRANSACTIONS, before);
-      await logAudit({ entityType: 'transaction', entityId: tx.id, action: 'update', before: after, after: before, note: t('Restaurée (annulation)') });
+      // On relit l'opération telle qu'elle est maintenant et on ne remet QUE les champs corrigés : remettre tout l'ancien enregistrement défaisait
+      // une correction faite ensuite, et refaisait apparaître une opération supprimée entre-temps (comme revertDebtDetails, debts.js).
+      const current = (await dbGetAll(STORES.TRANSACTIONS)).find((x) => x.id === tx.id);
+      if (!current) { showToast(t("Cette opération n'existe plus.")); return; }
+      const restored = { ...current };
+      for (const key of Object.keys(patch)) { if (key in before) restored[key] = before[key]; else delete restored[key]; }
+      try {
+        await dbPut(STORES.TRANSACTIONS, restored);
+      } catch (err) {
+        showToast(err?.name === 'HelperRestrictedError' ? t('Action réservée au propriétaire.') : failMsg);
+        return;
+      }
+      await logAudit({ entityType: 'transaction', entityId: tx.id, action: 'update', before: current, after: restored, note: t('Restaurée (annulation)') });
       notifyDataChanged('transactions');
       onChange?.();
       showToast(t('Annulé.'));
@@ -402,13 +413,15 @@ export function cleanEasyTag(raw) {
 }
 
 /** Les étiquettes les plus utilisées (8 au plus), hors étiquettes techniques posées par l'appli (« sms »). */
-export async function topTagChoices(limit = 8) {
+export async function topTagChoices(limit = 8, transactions = null) {
   const counts = new Map();
-  for (const x of await dbGetAll(STORES.TRANSACTIONS)) for (const tag of x.tags || []) if (!TECHNICAL_TAGS.has(tag)) counts.set(tag, (counts.get(tag) || 0) + 1);
+  for (const x of transactions || await dbGetAll(STORES.TRANSACTIONS)) for (const tag of x.tags || []) if (!TECHNICAL_TAGS.has(tag)) counts.set(tag, (counts.get(tag) || 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit).map(([tag]) => tag);
 }
 
 /** Pastilles d'étiquettes à toucher (les plus utilisées + celles déjà choisies) et un champ pour en créer une nouvelle. */
+let tagDraft = ''; // ce qui est tapé dans le champ « nouvelle étiquette » : gardé quand on touche une pastille (l'écran est redessiné)
+
 function tagPickerHtml(choices, selected) {
   const all = [...choices];
   for (const s of selected) if (!all.includes(s)) all.push(s);
@@ -416,7 +429,7 @@ function tagPickerHtml(choices, selected) {
       ${all.map((tag) => `<button type="button" class="btn easy-tag ${selected.includes(tag) ? 'is-on' : 'btn-ghost'}" data-tag="${escapeHtml(tag)}" aria-pressed="${selected.includes(tag)}">${escapeHtml(tag)}</button>`).join('')}
     </div>
     <div class="easy-note-row">
-      <input type="text" id="easy-tag-input" maxlength="30" placeholder="${escapeHtml(t('Ex : commerce, voyage…'))}" aria-label="${escapeHtml(t('Nouvelle étiquette'))}" autocomplete="off">
+      <input type="text" id="easy-tag-input" maxlength="30" value="${escapeHtml(tagDraft)}" placeholder="${escapeHtml(t('Ex : commerce, voyage…'))}" aria-label="${escapeHtml(t('Nouvelle étiquette'))}" autocomplete="off">
       <button type="button" class="btn btn-ghost easy-btn" id="easy-tag-add">${escapeHtml(t('Ajouter'))}</button>
     </div>`;
 }
@@ -434,6 +447,7 @@ function wireTagPicker(root, selected, pool, rerender) {
     rerender();
   }));
   const input = root.querySelector('#easy-tag-input');
+  input.addEventListener('input', () => { tagDraft = input.value; });
   const add = () => {
     const tag = cleanEasyTag(input.value);
     if (!tag) return;
@@ -442,6 +456,7 @@ function wireTagPicker(root, selected, pool, rerender) {
       selected.push(tag);
     }
     if (!pool.includes(tag)) pool.push(tag); // une étiquette créée reste proposée même si on l'éteint ensuite
+    tagDraft = '';
     rerender();
   };
   root.querySelector('#easy-tag-add').addEventListener('click', add);
@@ -453,6 +468,7 @@ function wireTagPicker(root, selected, pool, rerender) {
     Les étiquettes techniques (« sms ») ne sont ni montrées ni touchées. */
 export async function openEasyTagsFix(tx, { onChange = null } = {}) {
   const choices = await topTagChoices();
+  tagDraft = '';
   const technical = (tx.tags || []).filter((x) => TECHNICAL_TAGS.has(x));
   const original = (tx.tags || []).filter((x) => !TECHNICAL_TAGS.has(x));
   const selected = [...original];
@@ -745,7 +761,8 @@ export async function openEasyEntry(type) {
     .sort((a, b) => (usage.get(b.id) || 0) - (usage.get(a.id) || 0) || a.name.localeCompare(b.name));
 
   const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null, tags: [], tagsOpen: false };
-  const tagChoices = isTransfer ? [] : await topTagChoices();
+  const tagChoices = isTransfer ? [] : await topTagChoices(8, allTx);
+  tagDraft = '';
   // Dépense exceptionnelle (hors suivi mensuel) : suit la catégorie tant qu'on n'y touche pas ; on n'enregistre un choix que s'il en diffère.
   const exceptionalIds = exceptionalCategoryIds(allCategories);
   const categoryIsExceptional = () => !!state.categoryId && exceptionalIds.has(state.categoryId);
@@ -758,7 +775,9 @@ export async function openEasyEntry(type) {
   const target = () => pool.find((w) => w.id === state.targetId) || null;
   const title = isTransfer ? t("Je déplace de l'argent") : type === 'income' ? t("J'ai reçu de l'argent") : t("J'ai dépensé de l'argent");
 
-  const modal = openModal('<div id="easy-step"></div>', { title, onClose: () => { stopSpeaking(); setPhoto(null); } });
+  let listening = null; // dictée de la note en cours : arrêtée à la fermeture de la fenêtre et avant tout nouveau dessin de l'écran « C'est bon ? »
+  let closed = false;
+  const modal = openModal('<div id="easy-step"></div>', { title, onClose: () => { closed = true; listening?.controller.stop(); stopSpeaking(); setPhoto(null); } });
   modal.el.querySelector('.modal-card').classList.add('easy-modal');
   const stepEl = modal.el.querySelector('#easy-step');
 
@@ -861,14 +880,16 @@ export async function openEasyEntry(type) {
       </div>
       <div class="easy-actions"><button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button></div>`;
     body.querySelectorAll('[data-cat]').forEach((btn) => btn.addEventListener('click', () => {
-      state.categoryId = btn.dataset.cat || null;
-      state.exceptional = null; // le choix suit la nouvelle catégorie
+      const chosen = btn.dataset.cat || null;
+      if (chosen !== state.categoryId) state.exceptional = null; // une AUTRE catégorie : le choix la suit ; la même (retour par « Corriger ») : on garde le choix
+      state.categoryId = chosen;
       go('confirm');
     }));
     body.querySelector('#easy-back').addEventListener('click', () => go('amount'));
   }
 
   function renderConfirmStep(body) {
+    listening?.controller.stop(); // l'écran est redessiné : la dictée en cours s'arrête (son texte est gardé dans state.note) au lieu de continuer sur un champ disparu
     const n = Number(state.amount) || 0;
     const cat = categories.find((c) => c.id === state.categoryId) || null;
     const catName = cat ? cat.name : t('Autre chose');
@@ -949,7 +970,8 @@ export async function openEasyEntry(type) {
           addWarning(t(isTransfer ? "Attention : {wallet} ne contient que {balance}. Ce déplacement le ferait passer en négatif." : "Attention : {wallet} ne contient que {balance}. Cette dépense le ferait passer en négatif.", { wallet: wallet().name, balance: formatCurrency(Math.max(balance, 0), currency()) }));
         }
       }).catch(() => {});
-      if (!isTransfer && state.categoryId) {
+      // Pas d'alerte « plus que d'habitude » pour une dépense exceptionnelle : c'est justement l'exception (comme le formulaire classique).
+      if (!isTransfer && state.categoryId && !isExceptionalNow()) {
         checkUnusualExpense(state.categoryId, n, state.walletId).then((unusual) => {
           if (!unusual) return;
           addWarning(t("Attention : c'est environ {ratio} fois plus que d'habitude pour « {category} » (en moyenne {average}). Vérifiez le montant.", {
@@ -992,8 +1014,12 @@ export async function openEasyEntry(type) {
       if (!file) return;
       if (!file.type.startsWith('image/')) { showToast(t("Ce fichier n'est pas une photo.")); return; }
       if (file.size > MAX_PHOTO_BYTES) { showToast(t('Cette photo est trop lourde (15 Mo au plus).')); return; }
-      try { setPhoto(await compressImageBlob(file)); } catch { showToast(t('Impossible de lire cette photo.')); return; }
-      if (body.isConnected) { renderConfirmStep(body); body.querySelector('#easy-photo-box')?.scrollIntoView?.({ block: 'nearest' }); } // l'aperçu ne doit pas rester sous le bouton « Enregistrer »
+      let compressed;
+      try { compressed = await compressImageBlob(file); } catch { showToast(t('Impossible de lire cette photo.')); return; }
+      if (closed) return; // la fenêtre a été fermée pendant la réduction : rien à garder (et pas d'adresse de photo à libérer plus tard)
+      setPhoto(compressed);
+      const live = stepEl.querySelector('#easy-body'); // l'écran a pu être redessiné pendant la réduction : on repart de l'écran visible
+      if (live && state.step === 'confirm') { renderConfirmStep(live); live.querySelector('#easy-photo-box')?.scrollIntoView?.({ block: 'nearest' }); } // l'aperçu ne doit pas rester sous le bouton « Enregistrer »
     });
     body.querySelector('#easy-photo-remove')?.addEventListener('click', () => { setPhoto(null); renderConfirmStep(body); });
     // Note facultative : au clavier, ou dictée (micro) pour qui n'écrit pas facilement. Gardée si l'on corrige le montant puis revient ici.
@@ -1006,20 +1032,22 @@ export async function openEasyEntry(type) {
     });
     noteInput.addEventListener('input', () => { state.note = noteInput.value.slice(0, 140); });
     const micBtn = body.querySelector('#easy-note-mic');
-    let listening = null;
     micBtn?.addEventListener('click', () => {
       if (listening) { listening.controller.stop(); return; }
       stopSpeaking(); // la voix de l'application ne doit pas être captée par le micro
-      listening = listenOnce({ lang: getLanguage(), onInterim: (text) => { noteInput.value = text.slice(0, 140); } });
+      const session = listenOnce({ lang: getLanguage(), onInterim: (text) => { noteInput.value = text.slice(0, 140); } });
+      listening = session;
       micBtn.classList.add('is-listening');
       micBtn.setAttribute('aria-pressed', 'true');
-      listening.promise.then((text) => { noteInput.value = text.slice(0, 140); state.note = noteInput.value; })
+      // Le champ visible est relu à l'arrivée du texte : l'écran a pu être redessiné entre-temps (noteInput serait alors un champ disparu).
+      session.promise.then((text) => { state.note = text.slice(0, 140); const live = stepEl.querySelector('#easy-note-input'); if (live) live.value = state.note; })
         .catch((err) => showToast(err?.code === 'not-allowed' ? t("Le micro n'est pas autorisé : autorisez-le dans les réglages du navigateur.") : t("Je n'ai rien entendu. Réessayez ou écrivez la note.")))
-        .finally(() => { listening = null; micBtn.classList.remove('is-listening'); micBtn.setAttribute('aria-pressed', 'false'); });
+        .finally(() => { if (listening === session) listening = null; micBtn.classList.remove('is-listening'); micBtn.setAttribute('aria-pressed', 'false'); });
     });
     body.querySelector('#easy-fix').addEventListener('click', () => { listening?.controller.stop(); go('amount'); });
     body.querySelector('#easy-save').addEventListener('click', async (e) => {
       primeSpeech(); // avant tout await : la lecture de confirmation suit l'enregistrement
+      listening?.controller.stop(); // une dictée en cours ne doit pas survivre à la fenêtre
       const saveBtn = e.currentTarget; // e.currentTarget vaut null après un await : on le garde avant
       saveBtn.disabled = true; // un seul enregistrement, même en cas de double toucher
       const record = await recordTemplateNow({
@@ -1027,6 +1055,7 @@ export async function openEasyEntry(type) {
         amount: n, note: state.note.trim(), date: state.date, receiptBlob: isTransfer ? null : state.photo,
         exceptional: type === 'expense' && state.exceptional !== null ? state.exceptional : undefined,
         tags: isTransfer ? [] : state.tags,
+        auditNote: t('Saisie guidée (accueil facile)'),
       });
       if (!record) {
         saveBtn.disabled = false;
@@ -1041,7 +1070,7 @@ export async function openEasyEntry(type) {
       notifyDataChanged('transactions');
       showToast(t('Enregistré.'), {
         actionLabel: t('Annuler'),
-        onAction: async () => { stopSpeaking(); await undoRecordedTemplate(record); notifyDataChanged('transactions'); showToast(t('Annulé.')); },
+        onAction: async () => { stopSpeaking(); await undoRecordedTemplate(record, t('Saisie guidée (annulation)')); notifyDataChanged('transactions'); showToast(t('Annulé.')); },
       });
       if (await isSpeakConfirmationsEnabled()) {
         speak(isTransfer
