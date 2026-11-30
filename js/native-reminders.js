@@ -17,7 +17,7 @@
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting, setSetting } from './db.js';
-import { formatCurrency, formatDate, todayISO, ZERO_DECIMAL_CURRENCIES } from './utils.js';
+import { formatCurrency, formatDate, localISODate, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { unpaidInstallments } from './loan-schedule.js';
 import { roundDate } from './modules/tontines.js';
 import { t } from './i18n.js';
@@ -49,6 +49,7 @@ function atNineOn(isoDay, daysBefore = 0) {
     dans le futur et dans l'horizon. Aucun accès base : testable hors navigateur. */
 export function buildReminderPlan({ recurring = [], debts = [], payments = [], tontines = [], wallets = [], now = new Date() }) {
   const horizon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + HORIZON_DAYS);
+  const today = localISODate(now); // « aujourd'hui » vu de `now` (et non de l'horloge réelle) : le plan reste cohérent avec la date donnée
   const walletCurrency = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
   const plan = [];
   const push = (key, isoDay, daysBefore, title, body) => {
@@ -65,12 +66,12 @@ export function buildReminderPlan({ recurring = [], debts = [], payments = [], t
   }
 
   for (const d of debts) {
-    const nextInstallment = unpaidInstallments(d, payments, todayISO(), ZERO_DECIMAL_CURRENCIES.has(d.currency) ? 0 : 2)[0];
+    const nextInstallment = unpaidInstallments(d, payments, today, ZERO_DECIMAL_CURRENCIES.has(d.currency) ? 0 : 2)[0];
     if (nextInstallment) {
-      const label = nextInstallment.date < todayISO() ? t('Mensualité en retard') : (d.type === 'debt' ? t('Mensualité de prêt à venir') : t('Mensualité à encaisser'));
+      const label = nextInstallment.date < today ? t('Mensualité en retard') : (d.type === 'debt' ? t('Mensualité de prêt à venir') : t('Mensualité à encaisser'));
       const body = t('{name} — {amount} le {date}', { name: d.personName, amount: formatCurrency(nextInstallment.payment, d.currency), date: formatDate(nextInstallment.date) });
-      push(`inst-${d.id}-${nextInstallment.date}`, nextInstallment.date < todayISO() ? todayISO() : nextInstallment.date, 1, label, body);
-      push(`inst-${d.id}-${nextInstallment.date}`, nextInstallment.date < todayISO() ? todayISO() : nextInstallment.date, 0, label, body);
+      push(`inst-${d.id}-${nextInstallment.date}`, nextInstallment.date < today ? today : nextInstallment.date, 1, label, body);
+      push(`inst-${d.id}-${nextInstallment.date}`, nextInstallment.date < today ? today : nextInstallment.date, 0, label, body);
     }
     if (d.status === 'paid' || d.status === 'cancelled' || !d.dueDate) continue;
     const paid = payments.filter((p) => p.debtId === d.id).reduce((s, p) => s + p.amount, 0);
@@ -85,7 +86,7 @@ export function buildReminderPlan({ recurring = [], debts = [], payments = [], t
   for (const tn of tontines) {
     for (let i = 0; i < tn.members.length; i++) {
       const day = roundDate(tn, i);
-      if (day < todayISO()) continue;
+      if (day < today) continue;
       const paidByMe = (tn.payments || []).some((p) => p.round === i && tn.members.find((m) => m.id === p.memberId)?.isMe);
       if (paidByMe) continue;
       const body = t('Tontine « {tontine} », tour {n} le {date} : cotisation {amount}.', { tontine: tn.name, n: i + 1, date: formatDate(day), amount: formatCurrency(tn.amount, tn.currency) });

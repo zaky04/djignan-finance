@@ -19,7 +19,7 @@
 import { STORES, dbGetAll, dbAdd, dbPut, dbDelete, logAudit, getSetting, setSetting } from './db.js';
 import {
   computeNetWorthComposition, computeEndOfMonthForecast, computeBudgetVsActual, computeSafeToSpend,
-  getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds,
+  getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds, TECHNICAL_TAGS,
 } from './ledger.js';
 import { recordTemplateNow, undoRecordedTemplate, pastOrTodayISO } from './quick-templates.js';
 import {
@@ -173,6 +173,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
   // Dépense exceptionnelle : la case de l'opération l'emporte, sinon elle suit sa catégorie (comme ledger.js, markExceptionalTransactions).
   const categoryDefaultExceptional = !!tx.categoryId && exceptionalCategoryIds(categories).has(tx.categoryId);
   const isExceptional = tx.type === 'expense' && (typeof tx.exceptional === 'boolean' ? tx.exceptional : categoryDefaultExceptional);
+  const visibleTags = (tx.tags || []).filter((x) => !TECHNICAL_TAGS.has(x));
   const modal = openModal(`
     <div class="easy-summary">
       <div class="easy-summary-kind ${isTransfer ? '' : tx.type === 'income' ? 'pos' : 'neg'}">${icon(isTransfer ? 'swap' : tx.type === 'income' ? 'arrowDown' : 'arrowUp', 30)} ${escapeHtml(kind)}</div>
@@ -186,6 +187,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       <div class="easy-summary-line">${icon('history', 22)} ${escapeHtml(formatDate(tx.date))}</div>
       ${tx.note ? `<div class="easy-summary-line">${icon('edit', 22)} ${escapeHtml(tx.note)}</div>` : ''}
       ${isExceptional ? `<div class="easy-summary-line">${icon('star', 22)} ${escapeHtml(t('Dépense exceptionnelle (hors suivi mensuel)'))}</div>` : ''}
+      ${visibleTags.length ? `<div class="easy-summary-line">${icon('tag', 22)} ${escapeHtml(visibleTags.join(' · '))}</div>` : ''}
     </div>
     ${linked ? `<p class="easy-hint">${escapeHtml(t("Cette opération est liée à un prêt, un investissement, une tontine ou une dépense partagée : pour la supprimer, supprimez l'élément d'origine."))}</p>` : ''}
     <div class="easy-actions easy-actions-stack">
@@ -195,6 +197,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       ${linked || !isTransfer || transferFixChoices(tx, wallets).length < 2 ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-wallets">${icon('swap', 24)} ${escapeHtml(t('Corriger les portefeuilles'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-day">${icon('history', 24)} ${escapeHtml(t('Corriger le jour'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-note">${icon('edit', 24)} ${escapeHtml(tx.note ? t('Corriger la note') : t('Ajouter une note'))}</button>`}
+      ${linked || isTransfer ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-tags">${icon('tag', 24)} ${escapeHtml(visibleTags.length ? t('Corriger les étiquettes') : t('Ajouter une étiquette'))}</button>`}
       ${linked || tx.type !== 'expense' ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-exceptional">${icon('star', 24)} ${escapeHtml(isExceptional ? t('Remettre dans le suivi du mois') : t('Marquer comme exceptionnelle'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-danger easy-btn" id="easy-tx-delete">${icon('trash', 24)} ${escapeHtml(t('Supprimer cette opération'))}</button>`}
       ${origin ? `<button type="button" class="btn btn-primary easy-btn" id="easy-tx-origin">${icon('ledger', 24)} ${escapeHtml(t('Aller à « {name} »', { name: t(origin.name) }))}</button>` : ''}
@@ -202,6 +205,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
     </div>`, { title: t('Cette opération') });
   modal.el.querySelector('.modal-card').classList.add('easy-modal');
   modal.el.querySelector('#easy-tx-close').addEventListener('click', () => modal.close());
+  modal.el.querySelector('#easy-tx-tags')?.addEventListener('click', () => { modal.close(); openEasyTagsFix(tx, { onChange }); });
   modal.el.querySelector('#easy-tx-exceptional')?.addEventListener('click', async () => {
     const next = !isExceptional;
     modal.close();
@@ -385,6 +389,96 @@ export async function openEasyWalletFix(tx, { onChange = null } = {}) {
       auditNote: t("Portefeuille corrigé depuis l'accueil facile"), doneMsg: t('Portefeuille corrigé.'), failMsg: t("Le portefeuille n'a pas pu être changé."), onChange,
     });
   }));
+  return modal;
+}
+
+/* ---------- Étiquettes ---------- */
+
+const MAX_TAGS = 10; // comme le formulaire classique (parseTags, transactions.js)
+
+/** Une étiquette propre : sans virgule ni point-virgule (le formulaire classique sépare les étiquettes par des virgules), espaces réduits, 30 caractères. Pure. */
+export function cleanEasyTag(raw) {
+  return String(raw ?? '').replace(/[,;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+}
+
+/** Les étiquettes les plus utilisées (8 au plus), hors étiquettes techniques posées par l'appli (« sms »). */
+export async function topTagChoices(limit = 8) {
+  const counts = new Map();
+  for (const x of await dbGetAll(STORES.TRANSACTIONS)) for (const tag of x.tags || []) if (!TECHNICAL_TAGS.has(tag)) counts.set(tag, (counts.get(tag) || 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit).map(([tag]) => tag);
+}
+
+/** Pastilles d'étiquettes à toucher (les plus utilisées + celles déjà choisies) et un champ pour en créer une nouvelle. */
+function tagPickerHtml(choices, selected) {
+  const all = [...choices];
+  for (const s of selected) if (!all.includes(s)) all.push(s);
+  return `<div class="easy-tag-chips" role="group" aria-label="${escapeHtml(t('Étiquettes (facultatif)'))}">
+      ${all.map((tag) => `<button type="button" class="btn easy-tag ${selected.includes(tag) ? 'is-on' : 'btn-ghost'}" data-tag="${escapeHtml(tag)}" aria-pressed="${selected.includes(tag)}">${escapeHtml(tag)}</button>`).join('')}
+    </div>
+    <div class="easy-note-row">
+      <input type="text" id="easy-tag-input" maxlength="30" placeholder="${escapeHtml(t('Ex : commerce, voyage…'))}" aria-label="${escapeHtml(t('Nouvelle étiquette'))}" autocomplete="off">
+      <button type="button" class="btn btn-ghost easy-btn" id="easy-tag-add">${escapeHtml(t('Ajouter'))}</button>
+    </div>`;
+}
+
+/** Branche un sélecteur d'étiquettes : toucher une pastille l'allume ou l'éteint, « Ajouter » (ou Entrée) crée la nouvelle.
+    `selected` et `pool` (les pastilles proposées) sont modifiés sur place ; `rerender` redessine l'écran après chaque changement. Dix étiquettes au plus. */
+function wireTagPicker(root, selected, pool, rerender) {
+  const full = () => { showToast(t('Dix étiquettes au plus.')); };
+  root.querySelectorAll('[data-tag]').forEach((btn) => btn.addEventListener('click', () => {
+    const tag = btn.dataset.tag;
+    const i = selected.indexOf(tag);
+    if (i >= 0) selected.splice(i, 1);
+    else if (selected.length >= MAX_TAGS) { full(); return; }
+    else selected.push(tag);
+    rerender();
+  }));
+  const input = root.querySelector('#easy-tag-input');
+  const add = () => {
+    const tag = cleanEasyTag(input.value);
+    if (!tag) return;
+    if (!selected.includes(tag)) {
+      if (selected.length >= MAX_TAGS) { full(); return; }
+      selected.push(tag);
+    }
+    if (!pool.includes(tag)) pool.push(tag); // une étiquette créée reste proposée même si on l'éteint ensuite
+    rerender();
+  };
+  root.querySelector('#easy-tag-add').addEventListener('click', add);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+}
+
+/** « Corriger les étiquettes » (ou « Ajouter une étiquette ») : les pastilles des étiquettes les plus utilisées, celles de l'opération allumées ;
+    on en touche pour en ajouter ou en retirer, ou on en crée une. « Enregistrer » grisé tant que rien ne change ; trace au journal, annulable.
+    Les étiquettes techniques (« sms ») ne sont ni montrées ni touchées. */
+export async function openEasyTagsFix(tx, { onChange = null } = {}) {
+  const choices = await topTagChoices();
+  const technical = (tx.tags || []).filter((x) => TECHNICAL_TAGS.has(x));
+  const original = (tx.tags || []).filter((x) => !TECHNICAL_TAGS.has(x));
+  const selected = [...original];
+  const sameSet = () => selected.length === original.length && selected.every((x) => original.includes(x));
+  const modal = openModal('<div id="easy-tagsfix"></div>', { title: original.length ? t('Corriger les étiquettes') : t('Ajouter une étiquette') });
+  modal.el.querySelector('.modal-card').classList.add('easy-modal');
+  const root = modal.el.querySelector('#easy-tagsfix');
+  function render() {
+    root.innerHTML = `
+      <p class="easy-question">${escapeHtml(t('Quelles étiquettes ?'))}</p>
+      ${tagPickerHtml(choices, selected)}
+      <div class="easy-actions easy-actions-stack">
+        <button type="button" class="btn btn-primary easy-btn easy-save" id="easy-tagsfix-save" ${sameSet() ? 'disabled' : ''}>${icon('check', 28)} ${escapeHtml(t('Enregistrer'))}</button>
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-tagsfix-cancel">${escapeHtml(t('Fermer'))}</button>
+      </div>`;
+    wireTagPicker(root, selected, choices, render);
+    root.querySelector('#easy-tagsfix-cancel').addEventListener('click', () => modal.close());
+    root.querySelector('#easy-tagsfix-save').addEventListener('click', async () => {
+      if (sameSet()) return;
+      modal.close();
+      await saveTxCorrection(tx, { tags: [...selected, ...technical] }, {
+        auditNote: t("Étiquettes corrigées depuis l'accueil facile"), doneMsg: t('Étiquettes corrigées.'), failMsg: t("Les étiquettes n'ont pas pu être changées."), onChange,
+      });
+    });
+  }
+  render();
   return modal;
 }
 
@@ -650,7 +744,8 @@ export async function openEasyEntry(type) {
   const categories = allCategories.filter((c) => c.type === type && !c.parentId)
     .sort((a, b) => (usage.get(b.id) || 0) - (usage.get(a.id) || 0) || a.name.localeCompare(b.name));
 
-  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null };
+  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null, tags: [], tagsOpen: false };
+  const tagChoices = isTransfer ? [] : await topTagChoices();
   // Dépense exceptionnelle (hors suivi mensuel) : suit la catégorie tant qu'on n'y touche pas ; on n'enregistre un choix que s'il en diffère.
   const exceptionalIds = exceptionalCategoryIds(allCategories);
   const categoryIsExceptional = () => !!state.categoryId && exceptionalIds.has(state.categoryId);
@@ -821,6 +916,13 @@ export async function openEasyEntry(type) {
         </div>
       </div>`}
       </div>
+      ${isTransfer ? '' : `<div class="easy-tags">
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-tags-toggle" ${state.tagsOpen || state.tags.length ? 'hidden' : ''}>${icon('tag', 22)} ${escapeHtml(t('Ajouter une étiquette'))}</button>
+        <div class="easy-tags-box" id="easy-tags-box" ${state.tagsOpen || state.tags.length ? '' : 'hidden'}>
+          <span class="easy-note-label">${escapeHtml(t('Étiquettes (facultatif)'))}</span>
+          ${tagPickerHtml(tagChoices, state.tags)}
+        </div>
+      </div>`}
       <div class="easy-warning" id="easy-warning" hidden></div>
       <div class="easy-actions easy-actions-stack">
         <button type="button" class="btn easy-btn easy-save" id="easy-save">${icon('check', 28)} ${t('Oui, enregistrer')}</button>
@@ -870,6 +972,10 @@ export async function openEasyEntry(type) {
     body.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => chooseDay(b.dataset.day)));
     body.querySelector('#easy-day-other').addEventListener('click', () => { dayInput.hidden = false; if (dayInput.showPicker) { try { dayInput.showPicker(); } catch { dayInput.focus(); } } else dayInput.focus(); });
     dayInput.addEventListener('change', () => { if (dayInput.value) chooseDay(dayInput.value); });
+    // Étiquettes (« commerce », « voyage »…) : pastilles des plus utilisées + une nouvelle ; gardées si l'on change le jour ou le montant.
+    body.querySelector('#easy-tags-toggle')?.addEventListener('click', () => { state.tagsOpen = true; renderConfirmStep(body); body.querySelector('#easy-tag-input')?.focus(); });
+    const tagsBox = body.querySelector('#easy-tags-box');
+    if (tagsBox) wireTagPicker(tagsBox, state.tags, tagChoices, () => { state.tagsOpen = true; renderConfirmStep(body); body.querySelector('#easy-tags-box')?.scrollIntoView?.({ block: 'nearest' }); });
     // Dépense exceptionnelle (voyage, école, cérémonie…) : sort du suivi mensuel. Un toucher bascule ; revenir à la valeur de la catégorie = la suivre à nouveau.
     body.querySelector('#easy-exceptional')?.addEventListener('click', () => {
       const next = !isExceptionalNow();
@@ -920,6 +1026,7 @@ export async function openEasyEntry(type) {
         type, walletId: state.walletId, targetWalletId: isTransfer ? state.targetId : null, categoryId: isTransfer ? null : state.categoryId,
         amount: n, note: state.note.trim(), date: state.date, receiptBlob: isTransfer ? null : state.photo,
         exceptional: type === 'expense' && state.exceptional !== null ? state.exceptional : undefined,
+        tags: isTransfer ? [] : state.tags,
       });
       if (!record) {
         saveBtn.disabled = false;

@@ -422,7 +422,7 @@ export async function computeMonthSummary(monthKey = currentMonthKey()) {
 }
 
 /** Étiquettes techniques posées par l'appli elle-même (import SMS) : sans intérêt pour un bilan. */
-const TECHNICAL_TAGS = new Set(['sms']);
+export const TECHNICAL_TAGS = new Set(['sms']);
 
 /** Bilan par étiquette pour un mois : entrées, sorties et résultat (entrées − sorties), en devise de
     base. Sert au suivi « pro / perso » : étiqueter « pro » ses opérations d'activité donne son

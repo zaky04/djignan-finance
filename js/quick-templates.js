@@ -117,7 +117,9 @@ export async function recordTemplateNow(template) {
   const record = {
     id: uuid(), type: template.type, walletId: template.walletId, targetWalletId,
     categoryId: template.categoryId || null, amount: template.amount, date: pastOrTodayISO(template.date),
-    note: template.note || '', tags: [], reconciled: false, createdAt: new Date().toISOString(),
+    // Étiquettes facultatives (saisie guidée) : texte propre, sans doublon, dix au plus (comme le formulaire classique).
+    note: template.note || '', tags: [...new Set((Array.isArray(template.tags) ? template.tags : []).filter((s) => typeof s === 'string').map((s) => s.trim().slice(0, 30)).filter(Boolean))].slice(0, 10),
+    reconciled: false, createdAt: new Date().toISOString(),
   };
   // Dépense exceptionnelle (hors suivi mensuel) : seulement si le choix diffère de celui de la catégorie (sinon la dépense suit sa catégorie).
   if (template.type === 'expense' && typeof template.exceptional === 'boolean') record.exceptional = template.exceptional;
