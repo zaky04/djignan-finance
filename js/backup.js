@@ -7,7 +7,7 @@
 import { STORES, dbGetAll, dbAdd, dbPut, dbBulkPut, exportAllData, importAllData, getSetting, setSetting, assertOwner } from './db.js';
 import { getEnrichedTransactions, guessCategoryId } from './ledger.js';
 import { ASSET_CLASSES, ENTRY_TYPE_LABELS } from './modules/investments.js';
-import { uuid, todayISO, currentMonthKey, downloadFile, readFileAsText, showToast, safeNumber, compressImageBlob, intlLocale, escapeHtml } from './utils.js';
+import { uuid, todayISO, currentMonthKey, downloadFile, readFileAsText, showToast, safeNumber, compressImageBlob, intlLocale, escapeHtml, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { notifyDataChanged } from './state.js';
 import { computeIntegrity, checkIntegrity } from './backup-integrity.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
@@ -564,16 +564,40 @@ export async function importDjignanCsvRows(rows) {
     "99999999999999999999" suffirait à écraser tout le patrimoine affiché). */
 const MAX_IMPORTED_AMOUNT = 1e12;
 
-function parseFlexibleNumber(raw) {
+/** Lit un montant de relevé (« 1 500 », « 25 000 F », « 2.500,75 », « 2,500.75 », « 15.000 »…). 0 = illisible (ligne invalide chez les appelants).
+    Règles, du plus sûr au plus douteux :
+    - les DEUX séparateurs (« 1.234,56 », « 1,234.56 ») : le dernier est la décimale ;
+    - UN SEUL séparateur répété (« 1.234.567 », « 1,234,567 ») : séparateur de milliers (jamais une décimale) ; des groupes qui ne font pas 3 chiffres → illisible ;
+    - UN seul séparateur suivi d'EXACTEMENT 3 chiffres, avec 1 à 3 chiffres sans zéro initial devant (« 15.000 », « 1,234 ») : ambigu. Pour une devise SANS
+      décimales (`zeroDecimal` : F CFA…) ce ne peut être que des milliers (« 15.000 » = 15 000 F, pas 15 F : c'était une erreur ×1000 silencieuse) ; pour une devise
+      à décimales on garde la lecture décimale d'avant et on le SIGNALE (`context.ambiguous` est incrémenté) ;
+    - sinon (1, 2 ou plus de 3 chiffres après) : décimale. */
+export function parseFlexibleNumber(raw, context = {}) {
   if (raw == null) return 0;
   // Notation scientifique ("1e999") : une fois les lettres retirées elle se lirait comme un autre
   // nombre ("1999") — mieux vaut la refuser (0 = ligne invalide chez les appelants).
   if (/\d[eE][+\-]?\d/.test(String(raw))) return 0;
   let s = String(raw).trim().replace(/[^\d,.\-]/g, '');
   if (!s) return 0;
-  const lastComma = s.lastIndexOf(',');
-  const lastDot = s.lastIndexOf('.');
-  s = lastComma > lastDot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  const commas = (s.match(/,/g) || []).length;
+  const dots = (s.match(/\./g) || []).length;
+  if (commas && dots) {
+    s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (commas + dots > 1) {
+    // Un seul séparateur, répété : des milliers. Chaque groupe après le premier doit faire 3 chiffres, sinon on ne devine pas.
+    const groups = s.replace('-', '').split(/[,.]/);
+    if (!groups.slice(1).every((g) => /^\d{3}$/.test(g)) || !/^\d{1,3}$/.test(groups[0])) return 0;
+    s = s.replace(/[,.]/g, '');
+  } else if (commas + dots === 1) {
+    const sep = commas ? ',' : '.';
+    const [whole, fraction] = s.replace('-', '').split(sep);
+    const looksLikeThousands = /^[1-9]\d{0,2}$/.test(whole) && /^\d{3}$/.test(fraction);
+    if (looksLikeThousands && context.zeroDecimal) s = s.replace(sep, '');
+    else {
+      if (looksLikeThousands && context.ambiguous !== undefined) context.ambiguous++;
+      s = s.replace(sep, '.');
+    }
+  }
   const n = parseFloat(s);
   return Number.isFinite(n) && Math.abs(n) < MAX_IMPORTED_AMOUNT ? n : 0;
 }
@@ -612,21 +636,24 @@ export async function importGenericCsvRows(rows, mapping) {
 
   const allTransactions = await dbGetAll(STORES.TRANSACTIONS);
 
-  let imported = 0, skipped = 0, invalid = 0;
+  // Une devise sans décimales (F CFA…) : « 15.000 » ne peut être que 15 000 ; une devise à décimales : le doute est compté et signalé (`ambiguous`).
+  const numberContext = { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(wallet.currency), ambiguous: 0 };
+  let imported = 0, skipped = 0, invalid = 0, ambiguous = 0;
   for (const cols of rows) {
     const date = parseFlexibleDate(cols[mapping.dateCol]);
     if (!date) { invalid++; continue; }
     const note = mapping.noteCol != null ? (cols[mapping.noteCol] || '').trim().slice(0, 140) : '';
+    const doubtBefore = numberContext.ambiguous;
 
     let amount, type;
     if (mapping.amountMode === 'debitCredit') {
-      const debit = parseFlexibleNumber(cols[mapping.debitCol]);
-      const credit = parseFlexibleNumber(cols[mapping.creditCol]);
+      const debit = parseFlexibleNumber(cols[mapping.debitCol], numberContext);
+      const credit = parseFlexibleNumber(cols[mapping.creditCol], numberContext);
       if (debit > 0) { amount = debit; type = 'expense'; }
       else if (credit > 0) { amount = credit; type = 'income'; }
       else { invalid++; continue; }
     } else {
-      let raw = parseFlexibleNumber(cols[mapping.amountCol]);
+      let raw = parseFlexibleNumber(cols[mapping.amountCol], numberContext);
       if (mapping.invertSign) raw = -raw;
       if (!raw) { invalid++; continue; }
       amount = Math.abs(raw);
@@ -642,9 +669,10 @@ export async function importGenericCsvRows(rows, mapping) {
     await dbAdd(STORES.TRANSACTIONS, tx);
     allTransactions.push(tx);
     imported++;
+    if (numberContext.ambiguous > doubtBefore) ambiguous++;
   }
   notifyDataChanged('all');
-  return { imported, skipped, invalid };
+  return { imported, skipped, invalid, ambiguous };
 }
 
 /* ---------- Sauvegarde automatique locale (File System Access API) ----------

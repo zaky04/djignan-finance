@@ -96,12 +96,13 @@ function openCsvMappingModal(analysis) {
       creditCol: parseInt(fd.get('creditCol'), 10),
     };
     try {
-      const { imported, skipped, invalid } = await importGenericCsvRows(rows, mapping);
+      const { imported, skipped, invalid, ambiguous } = await importGenericCsvRows(rows, mapping);
       modal.close();
       let message = t('{count} transaction(s) importée(s).', { count: imported });
       if (skipped) message += ' ' + t('{count} doublon(s) ignoré(s).', { count: skipped });
       if (invalid) message += ' ' + t('{count} ligne(s) invalide(s) ignorée(s) (date ou montant illisible — vérifiez le mapping des colonnes).', { count: invalid });
-      showToast(message);
+      if (ambiguous) message += ' ' + t('{count} montant(s) du type « 1.234 » lu(s) comme des décimales : vérifiez-les, ils pourraient valoir mille fois plus.', { count: ambiguous });
+      showToast(message, { duration: ambiguous ? 9000 : undefined });
     } catch (err) {
       showToast(t('Erreur : {message}', { message: err.message || t('import impossible.') }));
     }

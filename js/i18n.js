@@ -2201,6 +2201,7 @@ const EN = {
   "Le jour n'a pas pu être changé.": 'The day could not be changed.',
   'Ex : pour le loyer, un cadeau…': 'E.g. for rent, a gift…',
   'Aller à « {name} »': 'Go to “{name}”',
+  '{count} montant(s) du type « 1.234 » lu(s) comme des décimales : vérifiez-les, ils pourraient valoir mille fois plus.': '{count} amount(s) like "1.234" read as decimals: please check them, they might be worth a thousand times more.',
   "Cette opération n'existe plus.": 'This operation no longer exists.',
   'Saisie guidée (accueil facile)': 'Guided entry (easy home)',
   'Saisie guidée (annulation)': 'Guided entry (cancelled)',

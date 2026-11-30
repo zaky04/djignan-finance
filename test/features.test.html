@@ -1404,6 +1404,30 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   modalRoot.remove(); toastBox.remove(); easyHost.remove();
 }
 
+// ---------- Import de relevés : lecture des nombres (milliers / décimales) ----------
+{
+  const { parseFlexibleNumber: pn, importGenericCsvRows: importRows } = await import('../js/backup.js');
+  const dbx = await import('../js/db.js');
+  eq('import (nombres) : les formats sans ambiguïté se lisent comme avant', [pn('1 500'), pn('25 000 F'), pn('2.500,75'), pn('2,500.75'), pn('1 234,5'), pn('12.5'), pn('12,50'), pn('0.500'), pn('-42')], [1500, 25000, 2500.75, 2500.75, 1234.5, 12.5, 12.5, 0.5, -42]);
+  eq('import (nombres) : un séparateur répété est un séparateur de milliers (jamais « 1.234 »)', [pn('1.234.567'), pn('1,234,567'), pn('-1.234.567'), pn('12.345.678')], [1234567, 1234567, -1234567, 12345678]);
+  eq('import (nombres) : des groupes qui ne font pas 3 chiffres sont illisibles (0), pas devinés', [pn('1.2.3'), pn('1.2345.678'), pn('1234.567.890'), pn('1e999'), pn(''), pn(null)], [0, 0, 0, 0, 0, 0]);
+  eq('import (nombres) : « 15.000 » en F CFA (sans décimales) vaut 15 000, pas 15', [pn('15.000', { zeroDecimal: true }), pn('1,234', { zeroDecimal: true }), pn('12.345', { zeroDecimal: true }), pn('-15.000', { zeroDecimal: true })], [15000, 1234, 12345, -15000]);
+  eq('import (nombres) : en F CFA, 2 chiffres ou plus de 3 après le séparateur restent des décimales, et « 0.500 » aussi', [pn('15.00', { zeroDecimal: true }), pn('15.0000', { zeroDecimal: true }), pn('0.500', { zeroDecimal: true })], [15, 15, 0.5]);
+  const doubt = { ambiguous: 0 };
+  eq('import (nombres) : en devise à décimales, « 15.000 » garde la lecture décimale mais le doute est compté', [pn('15.000', doubt), pn('1,234', doubt), pn('12.5', doubt), pn('1.234.567', doubt), doubt.ambiguous], [15, 1.234, 12.5, 1234567, 2]);
+  const mk = (id, currency) => ({ id, name: id, type: 'cash', currency, initialBalance: 0, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbAdd(STORES.WALLETS, mk('w-imp-xof', 'XOF')); await dbAdd(STORES.WALLETS, mk('w-imp-eur', 'EUR'));
+  const rowsIn = [['2026-11-01', 'Salaire', '15.000'], ['2026-11-02', 'Loyer', '-1.234.567'], ['2026-11-03', 'Divers', '12,50']];
+  const mapping = (walletId) => ({ walletId, dateCol: 0, noteCol: 1, amountMode: 'single', amountCol: 2, invertSign: false });
+  const rXof = await importRows(rowsIn, mapping('w-imp-xof'));
+  const rEur = await importRows(rowsIn, mapping('w-imp-eur'));
+  const impTx = (walletId) => dbGetAll(STORES.TRANSACTIONS).then((all) => all.filter((x) => x.walletId === walletId).sort((a, b) => a.date.localeCompare(b.date)).map((x) => [x.type, x.amount]));
+  eq('import (relevé) : en F CFA, « 15.000 » devient 15 000 et rien n\'est signalé', [await impTx('w-imp-xof'), rXof.imported, rXof.ambiguous], [[['income', 15000], ['expense', 1234567], ['income', 12.5]], 3, 0]);
+  eq('import (relevé) : en euros, « 15.000 » reste 15 mais l\'import signale 1 montant douteux', [await impTx('w-imp-eur'), rEur.imported, rEur.ambiguous], [[['income', 15], ['expense', 1234567], ['income', 12.5]], 3, 1]);
+  for (const x of await dbGetAll(STORES.TRANSACTIONS)) if (x.walletId === 'w-imp-xof' || x.walletId === 'w-imp-eur') await dbx.dbDelete(STORES.TRANSACTIONS, x.id);
+  await dbx.dbDelete(STORES.WALLETS, 'w-imp-xof'); await dbx.dbDelete(STORES.WALLETS, 'w-imp-eur');
+}
+
 // ---------- Lot 2 : sauvegarde vérifiée (empreinte, relecture, vérification à blanc) ----------
 {
   const integ = await import('../js/backup-integrity.js');
