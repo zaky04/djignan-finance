@@ -197,28 +197,31 @@ export async function listOpenDebts(type) {
     .sort((a, b) => (a.debt.startDate || '').localeCompare(b.debt.startDate || ''));
 }
 
-/** Vrai pour un jour AAAA-MM-JJ réel qui n'est pas dans le futur. */
-function isPastOrTodayISO(day) {
+/** Vrai pour un jour AAAA-MM-JJ qui existe vraiment au calendrier (pas le 31 février, pas un 13e mois). */
+function isRealDayISO(day) {
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   const parsed = new Date(`${day}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day && day <= todayISO(); // toISOString() lève sur une date invalide : testée d'abord
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day; // toISOString() lève sur une date invalide : testée d'abord
+}
+/** Vrai pour un jour réel qui n'est pas dans le futur. */
+function isPastOrTodayISO(day) {
+  return isRealDayISO(day) && day <= todayISO();
 }
 
 /** Corrige la NOTE et/ou l'ÉCHÉANCE d'un prêt simple encore actif (accueil facile). `patch` : `{ note }` et/ou `{ dueDate }` (`''` ou `null` = pas de date).
     Refuse (renvoie `null`) un prêt non simple, un prêt qui n'est plus actif, une date qui n'est pas un vrai jour, ou une échéance AVANT le début du prêt.
     Écrit avec `dbPut` : l'aidant reçoit `HelperRestrictedError` (le prêt existe déjà). Trace `update` au journal d'audit (avant/après).
     Renvoie `{ before, after, keys }` : `revertDebtDetails` s'en sert pour annuler. */
-export async function updateSimpleDebtDetails(debt, patch, { auditNote = '' } = {}) {
-  if (!isSimpleDebt(debt) || debt.status !== 'active') return null;
+export async function updateSimpleDebtDetails(debtArg, patch, { auditNote = '' } = {}) {
+  // On repart du prêt TEL QU'IL EST en base (pas de la copie gardée par l'appelant : elle a pu changer — autre onglet, écran classique — et serait écrasée).
+  const debt = (await dbGetAll(STORES.DEBTS)).find((d) => d.id === debtArg?.id);
+  if (!debt || !isSimpleDebt(debt) || debt.status !== 'active') return null;
   const after = { ...debt };
   const keys = [];
   if ('note' in patch) { after.note = String(patch.note || '').trim().slice(0, 140); keys.push('note'); }
   if ('dueDate' in patch) {
     const due = patch.dueDate || null;
-    if (due) {
-      const real = /^\d{4}-\d{2}-\d{2}$/.test(due) && !Number.isNaN(Date.parse(`${due}T00:00:00Z`)) && new Date(`${due}T00:00:00Z`).toISOString().slice(0, 10) === due;
-      if (!real || (debt.startDate && due < debt.startDate)) return null;
-    }
+    if (due && (!isRealDayISO(due) || (debt.startDate && due < debt.startDate))) return null;
     after.dueDate = due;
     keys.push('dueDate');
   }
@@ -256,7 +259,7 @@ export async function createSimpleDebt({ type, personName, principal, currency, 
   const debt = {
     id: uuid(), type, personName: name, principal: safeNumber(principal), currency, interestRate: 0, termMonths: null,
     // Échéance facultative : un jour valide, pas avant la date du prêt (sinon la dette serait « en retard » dès sa création).
-    startDate: date, dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate || '') && dueDate >= date ? dueDate : null,
+    startDate: date, dueDate: isRealDayISO(dueDate) && dueDate >= date ? dueDate : null,
     status: 'active', note: String(note || '').trim().slice(0, 140), openingTransactionId: null, createdAt: new Date().toISOString(),
   };
   let openingTx = null;
@@ -278,11 +281,14 @@ export async function createSimpleDebt({ type, personName, principal, currency, 
 
 /** Remboursement simple d'une dette/créance sans intérêts, passant par un portefeuille (de la devise de la dette). Refuse
     (renvoie `null`) un montant nul, supérieur au restant dû, une dette non simple, ou un portefeuille qui ne convient pas. */
-export async function recordSimplePayment(debt, { amount, walletId, date = todayISO(), note = '' }) {
-  if (!isSimpleDebt(debt) || !(amount > 0)) return null;
-  // Le jour du remboursement : un vrai jour, ni dans le futur, ni avant le prêt qu'il rembourse.
-  if (!isPastOrTodayISO(date) || (debt.startDate && date < debt.startDate && debt.startDate <= todayISO())) return null;
-  const [wallets, allPayments] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.DEBT_PAYMENTS)]);
+export async function recordSimplePayment(debtArg, { amount, walletId, date = todayISO(), note = '' }) {
+  if (!isSimpleDebt(debtArg) || !(amount > 0)) return null;
+  const [wallets, allPayments, allDebts] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.DEBT_PAYMENTS), dbGetAll(STORES.DEBTS)]);
+  // Le prêt TEL QU'IL EST en base : la copie de l'appelant a pu changer (note, échéance, statut) et serait écrasée par l'écriture « soldée » ci-dessous.
+  const debt = allDebts.find((d) => d.id === debtArg.id);
+  if (!debt || !isSimpleDebt(debt) || debt.status !== 'active') return null;
+  // Le jour du remboursement : un vrai jour, ni dans le futur, ni avant le prêt qu'il rembourse (même si ce prêt commence dans le futur : alors aucun jour ne convient).
+  if (!isPastOrTodayISO(date) || (debt.startDate && date < debt.startDate)) return null;
   const wallet = wallets.find((w) => w.id === walletId);
   if (!wallet || !isDailyWallet(wallet) || wallet.currency !== debt.currency) return null;
   const own = allPayments.filter((p) => p.debtId === debt.id);
@@ -312,10 +318,12 @@ export async function recordSimplePayment(debt, { amount, walletId, date = today
 /** Annule un remboursement fait par recordSimplePayment : retire le versement et sa transaction, et rouvre la dette si ce
     versement l'avait soldée. */
 export async function undoSimplePayment(result) {
+  // Rouvre la dette en ne remettant QUE son statut, sur le prêt tel qu'il est maintenant (remettre l'ancienne copie entière effaçait une note ou une échéance modifiée depuis).
+  const current = result.settled ? (await dbGetAll(STORES.DEBTS)).find((d) => d.id === result.debtBefore.id) : null;
   await dbWriteBatch([
     { store: STORES.DEBT_PAYMENTS, type: 'delete', value: result.payment.id },
     { store: STORES.TRANSACTIONS, type: 'delete', value: result.tx.id },
-    ...(result.settled ? [{ store: STORES.DEBTS, type: 'put', value: result.debtBefore }] : []),
+    ...(current ? [{ store: STORES.DEBTS, type: 'put', value: { ...current, status: result.debtBefore.status } }] : []),
   ]);
   await logAudit({ entityType: 'debtPayment', entityId: result.payment.id, action: 'delete', before: result.payment, note: tr('Remboursement (annulation)') });
   await logAudit({ entityType: 'transaction', entityId: result.tx.id, action: 'delete', before: result.tx, note: tr('Remboursement (annulation)') });

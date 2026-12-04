@@ -1015,9 +1015,15 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
       eq('prêts : « Pas de date » efface l\'échéance', (await getNoa()).dueDate, null);
       // Une échéance ne peut pas précéder le début du prêt ; un jour inventé est refusé ; un prêt avec intérêts ou soldé n'est pas touché
       const cur = await getNoa();
-      eq('prêts : échéance avant le début du prêt, jour inventé, prêt avec intérêts ou soldé → refusés (null), rien d\'écrit', [
-        await updateSimpleDebtDetails(cur, { dueDate: isoAgo(11) }), await updateSimpleDebtDetails(cur, { dueDate: '2026-02-30' }), await updateSimpleDebtDetails(cur, { dueDate: 'demain' }),
-        await updateSimpleDebtDetails({ ...cur, interestRate: 5 }, { note: 'x' }), await updateSimpleDebtDetails({ ...cur, status: 'paid' }, { note: 'x' }), await updateSimpleDebtDetails(cur, {}), (await getNoa()).dueDate],
+      // Depuis la revue : l'état « intérêts » ou « soldé » est lu EN BASE (la copie de l'appelant peut dater), donc on le pose en base puis on appelle avec la copie ancienne.
+      const refusedDays = [await updateSimpleDebtDetails(cur, { dueDate: isoAgo(11) }), await updateSimpleDebtDetails(cur, { dueDate: '2026-02-30' }), await updateSimpleDebtDetails(cur, { dueDate: 'demain' })];
+      await dbm2.dbPut(STORES.DEBTS, { ...(await getNoa()), interestRate: 5 });
+      const refusedInterest = await updateSimpleDebtDetails(cur, { note: 'x' });
+      await dbm2.dbPut(STORES.DEBTS, { ...(await getNoa()), interestRate: 0, status: 'paid' });
+      const refusedPaid = await updateSimpleDebtDetails(cur, { note: 'x' });
+      await dbm2.dbPut(STORES.DEBTS, { ...(await getNoa()), status: 'active' });
+      eq('prêts : échéance avant le début du prêt, jour inventé, prêt avec intérêts ou soldé (en base) → refusés (null), rien d\'écrit', [
+        ...refusedDays, refusedInterest, refusedPaid, await updateSimpleDebtDetails(cur, {}), (await getNoa()).dueDate],
       [null, null, null, null, null, null, null]);
       eq('prêts : une échéance le jour même du prêt est permise', (await updateSimpleDebtDetails(cur, { dueDate: isoAgo(10) }))?.after.dueDate, isoAgo(10));
       // L'annulation ne remet que le champ corrigé : un remboursement fait entre-temps n'est pas défait
@@ -1447,6 +1453,104 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   for (const x of djTx) await dbx.dbDelete(STORES.TRANSACTIONS, x.id);
   for (const w of newNames) await dbx.dbDelete(STORES.WALLETS, w.id);
   for (const c of djCats) await dbx.dbDelete(STORES.CATEGORIES, c.id);
+}
+
+// ---------- Revue de code (backup.js, debts.js, utils.js) : 7 corrections ----------
+{
+  const dbx = await import('../js/db.js');
+  const { importDjignanCsvRows: importDj, importGenericCsvRows: importGen } = await import('../js/backup.js');
+  const { guessCategoryFrom } = await import('../js/ledger.js');
+  const { createSimpleDebt, recordSimplePayment, undoSimplePayment, updateSimpleDebtDetails, deleteDebtCascade } = await import('../js/modules/debts.js');
+  const { openModal: openM, trackEscapableModal: trackEsc } = await import('../js/utils.js');
+  const dayAgo = (back) => { const d = new Date(); d.setDate(d.getDate() - back); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const mkW = (id, name, currency) => ({ id, name, type: 'cash', currency, initialBalance: 0, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
+
+  // 1. Deviner la catégorie : le cœur pur, et l'import qui ne relit plus les tables à chaque ligne
+  const rulesIn = [{ id: 'r1', pattern: 'essence', categoryId: 'c-fuel' }];
+  const histIn = [
+    { type: 'expense', categoryId: 'c-a', note: 'Boulangerie du coin' }, { type: 'expense', categoryId: 'c-a', note: 'boulangerie du coin' }, { type: 'expense', categoryId: 'c-b', note: 'Boulangerie du coin' },
+    { type: 'income', categoryId: 'c-in', note: 'Boulangerie du coin' }, { type: 'expense', categoryId: 'c-z', note: 'ok' },
+  ];
+  eq('devinette : règle explicite d\'abord, puis la catégorie la plus fréquente ; rien sous 3 caractères', [
+    guessCategoryFrom('Total ESSENCE', 'expense', rulesIn, histIn), guessCategoryFrom('boulangerie du coin centre', 'expense', [], histIn), guessCategoryFrom('Boulangerie du coin', 'income', [], histIn),
+    guessCategoryFrom('ok', 'expense', [], histIn), guessCategoryFrom('inconnu total', 'expense', [], histIn),
+  ], ['c-fuel', 'c-a', 'c-in', null, null]);
+  await dbAdd(STORES.WALLETS, mkW('w-rv-xof', 'Caisse XOF revue', 'XOF')); await dbAdd(STORES.WALLETS, mkW('w-rv-eur', 'Compte EUR revue', 'EUR'));
+  await dbAdd(STORES.CATEGORIES, { id: 'c-rv-fuel', name: 'Carburant revue', type: 'expense', parentId: null, createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbx.dbPut(STORES.CATEGORIZATION_RULES, { id: 'r-rv', pattern: 'essencerv', categoryId: 'c-rv-fuel' });
+  const genRows = [['2026-10-01', 'Plein essencerv station', '-8.000'], ['2026-10-01', 'Plein essencerv station', '-8.000'], ['2026-10-03', 'essencerv bis', '-4.000']];
+  const genRes = await importGen(genRows, { walletId: 'w-rv-xof', dateCol: 0, noteCol: 1, amountMode: 'single', amountCol: 2, invertSign: false });
+  const genTx = (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => x.walletId === 'w-rv-xof');
+  eq('import (relevé) : la règle donne la catégorie, une ligne identique du même fichier est un doublon, les montants F CFA sont lus', [genRes.imported, genRes.skipped, genTx.every((x) => x.categoryId === 'c-rv-fuel'), genTx.map((x) => x.amount).sort((a, b) => a - b)], [2, 1, true, [4000, 8000]]);
+
+  // 2. Djignan : devises cohérentes, apostrophe de l'export retirée, rien de créé pour une ligne refusée
+  const djRows = [
+    ['2026-10-05', 'transfer', 'Compte EUR revue', 'Caisse XOF revue', '', '100', 'EUR', '', ''],
+    ['2026-10-05', 'expense', 'Caisse XOF revue', '', '', '100', 'EUR', 'mauvaise devise', ''],
+    ['2026-10-05', 'expense', 'Caisse XOF revue', '', '', '100', '', 'devise vide', ''],
+    ['2026-10-06', 'expense', 'Caisse XOF revue', '', '', '200', 'XOF', "'-5 000 remboursement", ''],
+    ['2026-10-06', 'expense', 'Caisse XOF revue', '', '', '200', 'XOF', "'-5 000 remboursement", ''],
+    ['2026-10-07', 'transfer', 'Caisse neuve revue', 'Compte EUR revue', '', '50', 'XOF', '', ''],
+  ];
+  const djRes = await importDj(djRows);
+  const walletsNow = await dbGetAll(STORES.WALLETS);
+  const djTx = (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => ['w-rv-xof', 'w-rv-eur'].includes(x.walletId) && x.date >= '2026-10-05');
+  eq('import Djignan : transferts entre devises et ligne dont la devise contredit son portefeuille refusés (comptés), les autres importées', [djRes.imported, djRes.skipped, djRes.invalid], [2, 1, 3]);
+  eq('import Djignan : l\'apostrophe de l\'export est retirée de la note ; une devise vide prend celle du portefeuille', [djTx.map((x) => x.note).sort(), djTx.every((x) => x.walletId === 'w-rv-xof')], [['-5 000 remboursement', 'devise vide'], true]);
+  ok('import Djignan : une ligne refusée ne laisse aucun portefeuille vide derrière elle', !walletsNow.some((w) => w.name === 'Caisse neuve revue'));
+  const djAgain = await importDj(djRows);
+  eq('import Djignan : réimporter son propre export ne duplique rien (même la note à apostrophe)', [djAgain.imported, djAgain.skipped], [0, 3]);
+
+  // 3. Dettes : on part du prêt en base, jamais d'une copie ancienne ; jours réels
+  const stale = await createSimpleDebt({ type: 'receivable', personName: 'Copie', principal: 100, currency: 'XOF', date: dayAgo(5) });
+  const staleCopy = { ...stale.debt };
+  await dbx.dbPut(STORES.DEBTS, { ...stale.debt, note: 'modifiée ailleurs' });
+  const upd = await updateSimpleDebtDetails(staleCopy, { dueDate: dayAgo(-5) });
+  const afterUpd = (await dbGetAll(STORES.DEBTS)).find((d) => d.id === stale.debt.id);
+  eq('prêts (revue) : corriger l\'échéance avec une copie ancienne garde la note changée entre-temps', [!!upd, afterUpd.note, afterUpd.dueDate], [true, 'modifiée ailleurs', dayAgo(-5)]);
+  await dbx.dbPut(STORES.DEBTS, { ...afterUpd, note: 'encore changée' });
+  const paid = await recordSimplePayment(staleCopy, { amount: 100, walletId: 'w-rv-xof', date: dayAgo(1) });
+  const afterPay = (await dbGetAll(STORES.DEBTS)).find((d) => d.id === stale.debt.id);
+  eq('prêts (revue) : solder avec une copie ancienne garde la note et l\'échéance de la base', [!!paid, afterPay.status, afterPay.note, afterPay.dueDate], [true, 'paid', 'encore changée', dayAgo(-5)]);
+  await dbx.dbPut(STORES.DEBTS, { ...afterPay, note: 'après règlement' });
+  await undoSimplePayment(paid);
+  const afterUndo = (await dbGetAll(STORES.DEBTS)).find((d) => d.id === stale.debt.id);
+  eq('prêts (revue) : annuler le règlement rouvre le prêt sans effacer la note modifiée depuis', [afterUndo.status, afterUndo.note], ['active', 'après règlement']);
+  await dbx.dbPut(STORES.DEBTS, { ...afterUndo, status: 'paid' });
+  eq('prêts (revue) : un prêt déjà soldé en base n\'est plus remboursable, même avec une copie qui le dit actif', await recordSimplePayment(staleCopy, { amount: 10, walletId: 'w-rv-xof', date: dayAgo(1) }), null);
+  await deleteDebtCascade(stale.debt.id);
+  const badDue = await createSimpleDebt({ type: 'debt', personName: 'Date folle', principal: 10, currency: 'XOF', dueDate: '2026-13-45' });
+  eq('prêts (revue) : une échéance impossible est ignorée à la création', badDue.debt.dueDate, null);
+  await deleteDebtCascade(badDue.debt.id);
+  await dbAdd(STORES.DEBTS, { id: 'd-future', type: 'receivable', personName: 'Futur', principal: 100, currency: 'XOF', interestRate: 0, startDate: dayAgo(-7), dueDate: null, status: 'active', note: '', createdAt: '2026-01-01T00:00:00.000Z' });
+  eq('prêts (revue) : un prêt qui commence dans le futur ne peut pas être remboursé avant son début', await recordSimplePayment((await dbGetAll(STORES.DEBTS)).find((d) => d.id === 'd-future'), { amount: 10, walletId: 'w-rv-xof', date: dayAgo(0) }), null);
+  await dbx.dbDelete(STORES.DEBTS, 'd-future');
+
+  // 4. Échap : une seule fenêtre à la fois, y compris les fenêtres construites à la main
+  const mr = document.createElement('div'); mr.id = 'modal-root'; document.body.appendChild(mr);
+  const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  const under = openM('<p>dessous</p>', { title: 'dessous' });
+  const hand = document.createElement('div'); hand.className = 'modal-backdrop'; mr.appendChild(hand);
+  let handClosed = false;
+  const untrackHand = trackEsc(hand, () => { handClosed = true; hand.remove(); untrackHand(); });
+  esc();
+  ok('Échap : une fenêtre construite à la main se ferme seule, celle de dessous reste ouverte', handClosed && under.el.isConnected);
+  esc();
+  ok('Échap : puis celle de dessous', !under.el.isConnected);
+  let staleClosed = false;
+  const staleModal = openM('<p>oubliée</p>', { title: 'oubliée', onClose: () => { staleClosed = true; } });
+  staleModal.el.remove(); // retirée sans passer par close()
+  const fresh = openM('<p>neuve</p>', { title: 'neuve' });
+  ok('Échap : une fenêtre retirée sans close() est refermée proprement à l\'ouverture suivante', staleClosed);
+  esc();
+  ok('Échap : et la neuve se ferme au premier Échap', !fresh.el.isConnected);
+  mr.remove();
+
+  // Nettoyage
+  for (const x of await dbGetAll(STORES.TRANSACTIONS)) if (['w-rv-xof', 'w-rv-eur'].includes(x.walletId) || x.targetWalletId === 'w-rv-eur') await dbx.dbDelete(STORES.TRANSACTIONS, x.id);
+  for (const w of await dbGetAll(STORES.WALLETS)) if (['w-rv-xof', 'w-rv-eur'].includes(w.id)) await dbx.dbDelete(STORES.WALLETS, w.id);
+  await dbx.dbDelete(STORES.CATEGORIES, 'c-rv-fuel'); await dbx.dbDelete(STORES.CATEGORIZATION_RULES, 'r-rv');
+  for (const c of await dbGetAll(STORES.CATEGORIES)) if (['Carburant revue'].includes(c.name)) await dbx.dbDelete(STORES.CATEGORIES, c.id);
 }
 
 // ---------- Lot 2 : sauvegarde vérifiée (empreinte, relecture, vérification à blanc) ----------

@@ -2202,6 +2202,7 @@ const EN = {
   'Ex : pour le loyer, un cadeau…': 'E.g. for rent, a gift…',
   'Aller à « {name} »': 'Go to “{name}”',
   '{count} montant(s) du type « 1.234 » lu(s) comme des décimales : vérifiez-les, ils pourraient valoir mille fois plus.': '{count} amount(s) like "1.234" read as decimals: please check them, they might be worth a thousand times more.',
+  '{count} ligne(s) ignorée(s) : type, date, montant ou devise incohérents.': '{count} line(s) skipped: inconsistent type, date, amount or currency.',
   "Cette opération n'existe plus.": 'This operation no longer exists.',
   'Saisie guidée (accueil facile)': 'Guided entry (easy home)',
   'Saisie guidée (annulation)': 'Guided entry (cancelled)',

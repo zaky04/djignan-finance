@@ -8,7 +8,7 @@
 
 import { STORES, dbGetAll, getSetting } from '../db.js';
 import { getEnrichedTransactions } from '../ledger.js';
-import { formatCurrency, formatDate, escapeHtml, debounce } from '../utils.js';
+import { formatCurrency, formatDate, escapeHtml, debounce, trackEscapableModal } from '../utils.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
 // collectSearchIndex() — même piège documenté dans dashboard.js/transactions.js/debts.js/tools.js/
 // reports-extras.js.
@@ -222,15 +222,15 @@ export function openGlobalSearch() {
   root.appendChild(backdrop);
 
   let offDataChanged = () => {};
+  let untrackEscape = () => {};
   function close() {
     backdrop.remove();
-    document.removeEventListener('keydown', onKey);
+    untrackEscape();
     offDataChanged();
   }
-  function onKey(e) { if (e.key === 'Escape') close(); }
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.modal-close').addEventListener('click', close);
-  document.addEventListener('keydown', onKey);
+  untrackEscape = trackEscapableModal(backdrop, close); // Échap ne ferme que la fenêtre du dessus (pile partagée avec openModal)
 
   const input = backdrop.querySelector('#search-input');
   const resultsEl = backdrop.querySelector('#search-results');

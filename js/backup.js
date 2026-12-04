@@ -5,9 +5,9 @@
    ========================================================================== */
 
 import { STORES, dbGetAll, dbAdd, dbPut, dbBulkPut, dbWriteBatch, exportAllData, importAllData, getSetting, setSetting, assertOwner } from './db.js';
-import { getEnrichedTransactions, guessCategoryId } from './ledger.js';
+import { getEnrichedTransactions, guessCategoryFrom } from './ledger.js';
 import { ASSET_CLASSES, ENTRY_TYPE_LABELS } from './modules/investments.js';
-import { uuid, todayISO, currentMonthKey, downloadFile, readFileAsText, showToast, safeNumber, compressImageBlob, intlLocale, escapeHtml, ZERO_DECIMAL_CURRENCIES } from './utils.js';
+import { uuid, todayISO, currentMonthKey, downloadFile, readFileAsText, showToast, safeNumber, compressImageBlob, intlLocale, escapeHtml, ZERO_DECIMAL_CURRENCIES, trackEscapableModal } from './utils.js';
 import { notifyDataChanged } from './state.js';
 import { computeIntegrity, checkIntegrity } from './backup-integrity.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
@@ -530,18 +530,27 @@ export async function importDjignanCsvRows(rows) {
     return c;
   }
 
-  let skipped = 0;
+  const findWallet = (name) => (name ? wallets.find((x) => x.name.toLowerCase() === name.toLowerCase()) : null);
+  let skipped = 0, invalid = 0;
   for (const cols of rows) {
     const [date, type, walletName, targetWalletName, categoryName, amountStr, currency, note, reconciledStr] = cols;
-    if (!['income', 'expense', 'transfer'].includes(type)) continue;
+    if (!['income', 'expense', 'transfer'].includes(type)) { invalid++; continue; }
     // Même exigences que la saisie normale : vraie date, montant strictement positif et raisonnable.
     const cleanDate = parseFlexibleDate(date);
     const cleanAmount = safeNumber(parseFloat(amountStr));
-    if (!cleanDate || !(cleanAmount > 0 && cleanAmount < MAX_IMPORTED_AMOUNT)) continue;
+    if (!cleanDate || !(cleanAmount > 0 && cleanAmount < MAX_IMPORTED_AMOUNT)) { invalid++; continue; }
+    // La colonne « Devise » ne doit jamais contredire un portefeuille qui existe déjà (le montant serait lu dans une autre devise), et un déplacement
+    // ne peut pas relier deux devises (le même montant brut est appliqué aux deux portefeuilles : l'argent serait créé — le formulaire classique l'interdit
+    // aussi). Vérifié AVANT de créer quoi que ce soit, pour qu'une ligne refusée ne laisse pas un portefeuille vide derrière elle. Devise vide = celle du portefeuille.
+    const rowCurrency = (currency || '').toString().trim() ? currency.toString().trim().toUpperCase().slice(0, 3) : null;
+    const knownWallet = findWallet(walletName);
+    const knownTarget = type === 'transfer' ? findWallet(targetWalletName) : null;
+    if (rowCurrency && ((knownWallet && knownWallet.currency !== rowCurrency) || (knownTarget && knownTarget.currency !== rowCurrency))) { invalid++; continue; }
+    if (knownWallet && knownTarget && knownWallet.currency !== knownTarget.currency) { invalid++; continue; }
     const wallet = findOrCreateWallet(walletName, currency);
-    if (!wallet) continue;
+    if (!wallet) { invalid++; continue; }
     const targetWallet = type === 'transfer' ? findOrCreateWallet(targetWalletName, currency) : null;
-    if (type === 'transfer' && (!targetWallet || targetWallet.id === wallet.id)) continue;
+    if (type === 'transfer' && (!targetWallet || targetWallet.id === wallet.id)) { invalid++; continue; }
     const category = findOrCreateCategory(categoryName, type);
     const tx = {
       id: uuid(), type, walletId: wallet.id, targetWalletId: targetWallet?.id || null,
@@ -549,7 +558,9 @@ export async function importDjignanCsvRows(rows) {
       // Accepte "oui" (FR) et "yes" (EN, tr('Oui') en mode anglais) : un CSV exporté par cette app
       // dans l'une ou l'autre langue doit se réimporter correctement, voir GEOFINANCE_CSV_HEADER_FR
       // ci-dessus pour le même principe appliqué à l'en-tête.
-      note: note || '', reconciled: ['oui', 'yes'].includes((reconciledStr || '').toLowerCase()),
+      // L'export met une apostrophe devant une note qui commence par = + - @ (csvEscape, contre l'injection de formule) : on la retire ici, sinon la note
+      // d'un réimport n'est plus celle de l'original (apostrophe affichée) et la détection de doublons ne reconnaît plus la ligne.
+      note: (note || '').replace(/^'(?=[=+\-@\t\r])/, ''), reconciled: ['oui', 'yes'].includes((reconciledStr || '').toLowerCase()),
       createdAt: new Date().toISOString(),
     };
     if (isDuplicateTransaction(existingTransactions, tx)) { skipped++; continue; }
@@ -562,7 +573,7 @@ export async function importDjignanCsvRows(rows) {
     ...newTransactions.map((value) => ({ store: STORES.TRANSACTIONS, type: 'add', value })),
   ]);
   notifyDataChanged('all');
-  return { imported: newTransactions.length, skipped };
+  return { imported: newTransactions.length, skipped, invalid };
 }
 
 /** Plafond d'un montant importé : au-delà c'est une erreur de colonne ou un fichier forgé (un seul
@@ -640,6 +651,7 @@ export async function importGenericCsvRows(rows, mapping) {
   if (!wallet) throw new Error(tr('Portefeuille introuvable.'));
 
   const allTransactions = await dbGetAll(STORES.TRANSACTIONS);
+  const categorizationRules = await dbGetAll(STORES.CATEGORIZATION_RULES);
 
   // Une devise sans décimales (F CFA…) : « 15.000 » ne peut être que 15 000 ; une devise à décimales : le doute est compté et signalé (`ambiguous`).
   const numberContext = { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(wallet.currency), ambiguous: 0 };
@@ -669,10 +681,12 @@ export async function importGenericCsvRows(rows, mapping) {
 
     const tx = {
       id: uuid(), type, walletId: wallet.id, targetWalletId: null,
-      categoryId: await guessCategoryId(note, type), amount, date, note,
+      categoryId: null, amount, date, note,
       reconciled: false, createdAt: new Date().toISOString(),
     };
-    if (isDuplicateTransaction(allTransactions, tx)) { skipped++; continue; }
+    if (isDuplicateTransaction(allTransactions, tx)) { skipped++; continue; } // avant de deviner la catégorie : une ligne ignorée ne coûte rien de plus
+    // Règles et transactions lues UNE fois (avant : deux tables entières relues à chaque ligne) ; chaque ligne ajoutée apprend aux suivantes.
+    tx.categoryId = guessCategoryFrom(note, type, categorizationRules, allTransactions);
     allTransactions.push(tx);
     newTransactions.push(tx);
     if (numberContext.ambiguous > doubtBefore) ambiguous++;
@@ -851,11 +865,11 @@ export function showBackupReminderModal(urgent = false, autoError = null) {
     });
   }
 
-  function close() { backdrop.remove(); document.removeEventListener('keydown', onKey); }
-  function onKey(e) { if (e.key === 'Escape') close(); }
+  let untrackEscape = () => {};
+  function close() { backdrop.remove(); untrackEscape(); }
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.modal-close').addEventListener('click', close);
-  document.addEventListener('keydown', onKey);
+  untrackEscape = trackEscapableModal(backdrop, close); // Échap ne ferme que la fenêtre du dessus (pile partagée avec openModal)
 
   backdrop.querySelector('#backup-later-btn')?.addEventListener('click', async () => {
     await setSetting('backupSnoozedUntil', new Date(Date.now() + 24 * 3600 * 1000).toISOString());

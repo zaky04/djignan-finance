@@ -322,6 +322,21 @@ const CLOSE_SVG = svgIcon('close', 18);
     par-dessus une fiche fermait les deux). Un seul écouteur partagé, posé à la première ouverture. */
 const openModalStack = [];
 let escapeListenerInstalled = false;
+
+/** Inscrit une fenêtre sur la pile d'Échap et renvoie la fonction qui l'en retire (à appeler dans sa propre `close`). Sert à `openModal`, mais aussi aux
+    fenêtres construites à la main (saisie express, recherche, rappel de sauvegarde) : sans ça, un Échap les fermait ET fermait en plus la fenêtre `openModal`
+    posée dessous. Les entrées dont l'élément a disparu sans passer par `close()` (retiré par `.remove()`) sont refermées proprement à l'inscription suivante. */
+export function trackEscapableModal(wrap, close) {
+  for (const stale of [...openModalStack]) if (!stale.wrap.isConnected) stale.close();
+  const entry = { close, wrap };
+  openModalStack.push(entry);
+  if (!escapeListenerInstalled) {
+    escapeListenerInstalled = true;
+    document.addEventListener('keydown', onEscapeCloseTopModal);
+  }
+  return () => { const i = openModalStack.indexOf(entry); if (i !== -1) openModalStack.splice(i, 1); };
+}
+
 function onEscapeCloseTopModal(e) {
   if (e.key !== 'Escape') return;
   // Une fenêtre retirée du document par un autre code (sans passer par close()) ne doit pas « manger » l'Échap :
@@ -348,21 +363,17 @@ export function openModal(bodyHtml, { title = '', onClose = null } = {}) {
   document.dispatchEvent(new Event('djignan:modal-open'));
 
   let closed = false;
+  let untrack = () => {};
   function close() {
     if (closed) return;
     closed = true;
     wrap.remove();
-    const i = openModalStack.findIndex((m) => m.close === close);
-    if (i !== -1) openModalStack.splice(i, 1);
+    untrack();
     onClose?.();
   }
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   wrap.querySelector('.modal-close')?.addEventListener('click', close);
-  openModalStack.push({ close, wrap });
-  if (!escapeListenerInstalled) {
-    escapeListenerInstalled = true;
-    document.addEventListener('keydown', onEscapeCloseTopModal);
-  }
+  untrack = trackEscapableModal(wrap, close);
 
   return { el: wrap, close };
 }

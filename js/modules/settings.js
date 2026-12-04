@@ -497,10 +497,11 @@ async function renderBackupSection(container) {
       try {
         const analysis = await analyzeTransactionsCsv(file);
         if (analysis.format === 'djignan') {
-          const { imported, skipped } = await importDjignanCsvRows(analysis.rows);
+          const { imported, skipped, invalid } = await importDjignanCsvRows(analysis.rows);
           let message = t('{count} transaction(s) importée(s).', { count: imported });
           if (skipped) message += ' ' + t('{count} doublon(s) ignoré(s).', { count: skipped });
-          showToast(message);
+          if (invalid) message += ' ' + t('{count} ligne(s) ignorée(s) : type, date, montant ou devise incohérents.', { count: invalid });
+          showToast(message, { duration: invalid ? 9000 : undefined });
         } else {
           openCsvMappingModal(analysis);
         }

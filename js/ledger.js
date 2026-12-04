@@ -1262,17 +1262,26 @@ export async function computeFinancialHealthScore(monthKey = currentMonthKey()) 
     Partagée entre transactions.js et backup.js, qui dupliquaient chacun une version de cette
     logique — celle de backup.js (import CSV générique) ne consultait jamais les règles. */
 export async function guessCategoryId(note, type) {
+  if ((note || '').trim().length < 3) return null; // rien à deviner : inutile de lire la base
+  const [rules, transactions] = await Promise.all([
+    type === 'expense' || type === 'income' ? dbGetAll(STORES.CATEGORIZATION_RULES) : Promise.resolve([]),
+    dbGetAll(STORES.TRANSACTIONS),
+  ]);
+  return guessCategoryFrom(note, type, rules, transactions);
+}
+
+/** Le cœur PUR de guessCategoryId : mêmes règles, mais sur des règles et des transactions DÉJÀ chargées. L'import d'un relevé (backup.js) en devine des milliers :
+    lire les deux tables entières pour chaque ligne figeait l'écran ; il les charge une fois et y ajoute chaque ligne lue (une ligne apprend aux suivantes). */
+export function guessCategoryFrom(note, type, rules, transactions) {
   const norm = (s) => (s || '').trim().toLowerCase();
   const n = norm(note);
   if (n.length < 3) return null;
 
   if (type === 'expense' || type === 'income') {
-    const rules = await dbGetAll(STORES.CATEGORIZATION_RULES);
     const ruleMatch = rules.find((r) => r.pattern && n.includes(r.pattern.toLowerCase()));
     if (ruleMatch) return ruleMatch.categoryId;
   }
 
-  const transactions = await dbGetAll(STORES.TRANSACTIONS);
   const scores = new Map(); // categoryId -> nombre de correspondances
   for (const t of transactions) {
     if (t.type !== type || !t.categoryId || !t.note) continue;

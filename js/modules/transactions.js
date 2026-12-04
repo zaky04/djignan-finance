@@ -10,7 +10,7 @@ import { openSmsImportModal, initSmsImport } from './sms-import.js';
 import { isVoiceSupported, listenOnce, parseSpokenEntry } from '../voice-input.js';
 import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions } from '../quick-templates.js';
 import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT } from '../ledger.js';
-import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, ZERO_DECIMAL_CURRENCIES, onceSubmit } from '../utils.js';
+import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
 import { extractReceiptDataFromImage } from '../ocr.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
@@ -65,16 +65,16 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
   // d'être inséré dans le vrai document.
   applyStaticTranslations();
 
+  let untrackEscape = () => {};
   function close() {
     // Une dictée en cours s'arrête avec la fenêtre (sinon le micro resterait ouvert).
     if (typeof voiceController !== 'undefined' && voiceController) voiceController.stop();
     backdrop.remove();
-    document.removeEventListener('keydown', onKey);
+    untrackEscape();
   }
-  function onKey(e) { if (e.key === 'Escape') close(); }
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.modal-close').addEventListener('click', close);
-  document.addEventListener('keydown', onKey);
+  untrackEscape = trackEscapableModal(backdrop, close); // Échap ne ferme que la fenêtre du dessus (pile partagée avec openModal)
 
   const form = backdrop.querySelector('#quick-add-form');
   const segButtons = backdrop.querySelectorAll('.segmented-btn');
