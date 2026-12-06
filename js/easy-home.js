@@ -21,7 +21,7 @@ import {
   computeNetWorthComposition, computeEndOfMonthForecast, computeBudgetVsActual, computeSafeToSpend,
   getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds, TECHNICAL_TAGS,
 } from './ledger.js';
-import { recordTemplateNow, undoRecordedTemplate, pastOrTodayISO } from './quick-templates.js';
+import { recordTemplateNow, undoRecordedTemplate, recordSplitNow, undoRecordedSplit, pastOrTodayISO } from './quick-templates.js';
 import {
   isSpeechSupported, speak, stopSpeaking, primeSpeech, spokenAmount,
   buildBalanceSpeech, buildSavedSpeech, buildConfirmSpeech, buildTransferSavedSpeech, buildTransferConfirmSpeech, buildMonthSpeech, isSpeakConfirmationsEnabled,
@@ -760,7 +760,8 @@ export async function openEasyEntry(type) {
   const categories = allCategories.filter((c) => c.type === type && !c.parentId)
     .sort((a, b) => (usage.get(b.id) || 0) - (usage.get(a.id) || 0) || a.name.localeCompare(b.name));
 
-  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null, tags: [], tagsOpen: false };
+  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null, tags: [], tagsOpen: false,
+    splitRows: [], splitCat: null, splitAmount: '' }; // « Diviser » : les parties déjà posées, la catégorie en cours de montant, son montant en cours
   const tagChoices = isTransfer ? [] : await topTagChoices(8, allTx);
   tagDraft = '';
   // Dépense exceptionnelle (hors suivi mensuel) : suit la catégorie tant qu'on n'y touche pas ; on n'enregistre un choix que s'il en diffère.
@@ -783,7 +784,8 @@ export async function openEasyEntry(type) {
 
   function stepDots() {
     const order = isTransfer ? ['wallet', 'target', 'amount', 'confirm'] : wallets.length > 1 ? ['wallet', 'amount', 'category', 'confirm'] : ['amount', 'category', 'confirm'];
-    return `<div class="easy-dots" aria-hidden="true">${order.map((s) => `<span class="${s === state.step ? 'is-current' : (order.indexOf(s) < order.indexOf(state.step) ? 'is-done' : '')}"></span>`).join('')}</div>`;
+    const current = state.step === 'splitcat' || state.step === 'splitamt' ? 'category' : state.step; // les écrans de division sont l'étape « catégorie »
+    return `<div class="easy-dots" aria-hidden="true">${order.map((s) => `<span class="${s === current ? 'is-current' : (order.indexOf(s) < order.indexOf(current) ? 'is-done' : '')}"></span>`).join('')}</div>`;
   }
 
   function render() {
@@ -793,6 +795,8 @@ export async function openEasyEntry(type) {
     else if (state.step === 'target') renderTargetStep(body);
     else if (state.step === 'amount') renderAmountStep(body);
     else if (state.step === 'category') renderCategoryStep(body);
+    else if (state.step === 'splitcat') renderSplitCategoryStep(body);
+    else if (state.step === 'splitamt') renderSplitAmountStep(body);
     else renderConfirmStep(body);
   }
   const go = (step) => { stopSpeaking(); state.step = step; render(); };
@@ -866,7 +870,7 @@ export async function openEasyEntry(type) {
     }));
     body.querySelector('#easy-clear').addEventListener('click', () => { state.amount = keypadPress(state.amount, 'clear'); refresh(); });
     sayBtn?.addEventListener('click', () => { primeSpeech(); speak(spokenAmount(Number(state.amount) || 0, currency())); });
-    nextBtn.addEventListener('click', () => go(isTransfer ? 'confirm' : 'category')); // un déplacement n'a pas de catégorie
+    nextBtn.addEventListener('click', () => { state.splitRows = []; go(isTransfer ? 'confirm' : 'category'); }); // un déplacement n'a pas de catégorie ; un autre montant efface une division commencée
     refresh();
   }
 
@@ -878,21 +882,102 @@ export async function openEasyEntry(type) {
         ${categories.map((c) => tile(c.id, c.name, categoryLook(c))).join('')}
         ${tile('', t('Autre chose'), { icon: 'more', color: 'var(--text-muted)' })}
       </div>
+      <button type="button" class="btn btn-ghost easy-btn easy-split-start" id="easy-split-start">${icon('swap', 22)} ${escapeHtml(t('Diviser entre plusieurs catégories'))}</button>
       <div class="easy-actions"><button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button></div>`;
     body.querySelectorAll('[data-cat]').forEach((btn) => btn.addEventListener('click', () => {
       const chosen = btn.dataset.cat || null;
       if (chosen !== state.categoryId) state.exceptional = null; // une AUTRE catégorie : le choix la suit ; la même (retour par « Corriger ») : on garde le choix
       state.categoryId = chosen;
+      state.splitRows = []; // une seule catégorie : plus de division
       go('confirm');
     }));
+    body.querySelector('#easy-split-start').addEventListener('click', () => { state.splitRows = []; go('splitcat'); });
     body.querySelector('#easy-back').addEventListener('click', () => go('amount'));
+  }
+
+  /* ----- « Diviser entre plusieurs catégories » (un ticket de marché : du pain, du savon, du transport…) -----
+     Pour quoi ? → combien pour cette catégorie ? (le pavé) → et le reste, pour quoi ? … jusqu'à ce que tout soit réparti. Chaque partie devient une opération,
+     toutes liées (splitGroupId) comme dans le formulaire classique ; la dernière partie peut se poser d'un toucher (« Tout le reste »). */
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const splitLeft = () => round2((Number(state.amount) || 0) - state.splitRows.reduce((s, r) => s + r.amount, 0));
+  const categoryNameOf = (id) => (categories.find((c) => c.id === id)?.name) || t('Autre chose');
+  const splitLinesHtml = () => state.splitRows.map((r) => {
+    const c = categories.find((x) => x.id === r.categoryId);
+    return `<div class="easy-summary-line"><span style="color:${(c ? categoryLook(c) : { color: 'var(--text-muted)' }).color};">${icon(c ? categoryLook(c).icon : 'more', 22)}</span> ${escapeHtml(categoryNameOf(r.categoryId))} · ${escapeHtml(formatCurrency(r.amount, currency()))}</div>`;
+  }).join('');
+
+  function renderSplitCategoryStep(body) {
+    body.innerHTML = `
+      <p class="easy-question">${escapeHtml(state.splitRows.length ? t('Et le reste, pour quoi ?') : t('Une première partie : pour quoi ?'))}</p>
+      <p class="easy-hint">${escapeHtml(t('Il reste {amount} à répartir', { amount: formatCurrency(splitLeft(), currency()) }))}</p>
+      ${state.splitRows.length ? `<div class="easy-summary easy-split-lines">${splitLinesHtml()}</div>` : ''}
+      <div class="easy-cats">
+        ${categories.map((c) => categoryTileHtml(c.id, c.name, categoryLook(c))).join('')}
+        ${categoryTileHtml('', t('Autre chose'), { icon: 'more', color: 'var(--text-muted)' })}
+      </div>
+      <div class="easy-actions"><button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button></div>`;
+    body.querySelectorAll('[data-cat]').forEach((btn) => btn.addEventListener('click', () => { state.splitCat = btn.dataset.cat || null; state.splitAmount = ''; go('splitamt'); }));
+    body.querySelector('#easy-back').addEventListener('click', () => {
+      if (state.splitRows.length) { state.splitRows.pop(); render(); } // on défait la dernière partie
+      else go('category');
+    });
+  }
+
+  function renderSplitAmountStep(body) {
+    const keys = [...KEYPAD_ROWS, allowDecimal() ? '.' : '000', '0', 'back'];
+    const left = splitLeft();
+    body.innerHTML = `
+      <p class="easy-question">${escapeHtml(t('Combien pour « {category} » ?', { category: categoryNameOf(state.splitCat) }))}</p>
+      <div class="easy-amount" aria-live="polite"><span id="easy-split-num"></span></div>
+      <div class="easy-amount-words" id="easy-split-words"></div>
+      <div class="easy-quick"><button type="button" class="easy-quick-btn easy-all" id="easy-split-rest">${escapeHtml(t('Tout le reste : {amount}', { amount: formatCurrency(left, currency()) }))}</button></div>
+      <div class="easy-keypad">
+        ${keys.map((k) => `<button type="button" class="easy-key ${k === 'back' ? 'is-back' : ''}" data-key="${k}" ${k === 'back' ? `aria-label="${escapeHtml(t('Effacer le dernier chiffre'))}"` : ''}>${k === 'back' ? icon('backspace', 26) : k === '.' ? (getLanguage() === 'en' ? '.' : ',') : k}</button>`).join('')}
+      </div>
+      <p class="easy-hint c-neg" id="easy-split-toomuch" hidden>${escapeHtml(t('Il ne reste que {amount} à répartir.', { amount: formatCurrency(left, currency()) }))}</p>
+      <div class="easy-actions">
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button>
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-clear">${t('Tout effacer')}</button>
+        <button type="button" class="btn btn-primary easy-btn easy-next" id="easy-next">${t('Suivant')} ${icon('chevron', 20)}</button>
+      </div>`;
+    const numEl = body.querySelector('#easy-split-num');
+    const wordsEl = body.querySelector('#easy-split-words');
+    const nextBtn = body.querySelector('#easy-next');
+    const tooMuch = body.querySelector('#easy-split-toomuch');
+    function refresh() {
+      const n = Number(state.splitAmount) || 0;
+      const over = n > left + 0.005;
+      numEl.textContent = formatCurrency(n, currency());
+      wordsEl.textContent = n > 0 ? spokenAmount(n, currency()) : '';
+      tooMuch.hidden = !over;
+      nextBtn.disabled = !(n > 0) || over;
+    }
+    body.querySelectorAll('[data-key]').forEach((btn) => btn.addEventListener('click', () => { state.splitAmount = keypadPress(state.splitAmount, btn.dataset.key, { allowDecimal: allowDecimal() }); refresh(); }));
+    body.querySelector('#easy-split-rest').addEventListener('click', () => { state.splitAmount = String(left); refresh(); });
+    body.querySelector('#easy-clear').addEventListener('click', () => { state.splitAmount = ''; refresh(); });
+    body.querySelector('#easy-back').addEventListener('click', () => go('splitcat'));
+    nextBtn.addEventListener('click', () => {
+      const n = round2(Number(state.splitAmount) || 0);
+      if (!(n > 0) || n > left + 0.005) return;
+      if (!state.splitRows.length && Math.abs(n - left) <= 0.005) {
+        // Tout sur une seule catégorie : ce n'est pas une division, on retombe sur le cas simple.
+        if (state.splitCat !== state.categoryId) state.exceptional = null;
+        state.categoryId = state.splitCat;
+        go('confirm');
+        return;
+      }
+      state.splitRows.push({ categoryId: state.splitCat, amount: n });
+      go(splitLeft() <= 0.005 ? 'confirm' : 'splitcat');
+    });
+    refresh();
   }
 
   function renderConfirmStep(body) {
     listening?.controller.stop(); // l'écran est redessiné : la dictée en cours s'arrête (son texte est gardé dans state.note) au lieu de continuer sur un champ disparu
     const n = Number(state.amount) || 0;
-    const cat = categories.find((c) => c.id === state.categoryId) || null;
-    const catName = cat ? cat.name : t('Autre chose');
+    const isSplit = state.splitRows.length >= 2; // achat divisé entre plusieurs catégories : une ligne par partie, pas de « exceptionnelle » (chaque partie suit sa catégorie)
+    const cat = isSplit ? null : categories.find((c) => c.id === state.categoryId) || null;
+    const catName = isSplit ? state.splitRows.map((r) => categoryNameOf(r.categoryId)).join(', ') : (cat ? cat.name : t('Autre chose'));
     const look = cat ? categoryLook(cat) : { icon: 'more', color: 'var(--text-muted)' };
     body.innerHTML = `
       <p class="easy-question">${t("C'est bon ?")}</p>
@@ -903,7 +988,7 @@ export async function openEasyEntry(type) {
         ${isTransfer
           ? `<div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('De {name}', { name: wallet().name }))}</div>
         <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('Vers {name}', { name: target() ? target().name : '' }))}</div>`
-          : `<div class="easy-summary-line"><span style="color:${look.color};">${icon(look.icon, 22)}</span> ${escapeHtml(catName)}</div>
+          : `${isSplit ? splitLinesHtml() : `<div class="easy-summary-line"><span style="color:${look.color};">${icon(look.icon, 22)}</span> ${escapeHtml(catName)}</div>`}
         <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(wallet().name)}</div>`}
       </div>
       <div class="easy-date" role="group" aria-label="${escapeHtml(t('Quel jour ?'))}">
@@ -914,7 +999,7 @@ export async function openEasyEntry(type) {
         </div>
         <input type="date" id="easy-day-input" class="easy-day-input" max="${todayISO()}" value="${state.date}" hidden aria-label="${escapeHtml(t('Choisir le jour'))}">
       </div>
-      ${type === 'expense' ? `<div class="easy-exceptional">
+      ${type === 'expense' && !isSplit ? `<div class="easy-exceptional">
         <button type="button" class="btn easy-btn ${isExceptionalNow() ? 'btn-primary' : 'btn-ghost'}" id="easy-exceptional" aria-pressed="${isExceptionalNow()}">${icon(isExceptionalNow() ? 'check' : 'plus', 22)} ${escapeHtml(t('Dépense exceptionnelle (hors suivi mensuel)'))}</button>
       </div>` : ''}
       <div class="easy-extras ${isTransfer ? 'is-single' : ''}">
@@ -971,7 +1056,7 @@ export async function openEasyEntry(type) {
         }
       }).catch(() => {});
       // Pas d'alerte « plus que d'habitude » pour une dépense exceptionnelle : c'est justement l'exception (comme le formulaire classique).
-      if (!isTransfer && state.categoryId && !isExceptionalNow()) {
+      if (!isTransfer && !isSplit && state.categoryId && !isExceptionalNow()) {
         checkUnusualExpense(state.categoryId, n, state.walletId).then((unusual) => {
           if (!unusual) return;
           addWarning(t("Attention : c'est environ {ratio} fois plus que d'habitude pour « {category} » (en moyenne {average}). Vérifiez le montant.", {
@@ -985,7 +1070,7 @@ export async function openEasyEntry(type) {
       primeSpeech();
       speak(isTransfer
         ? buildTransferConfirmSpeech({ amount: n, currency: currency(), fromName: wallet().name, toName: target() ? target().name : '' })
-        : buildConfirmSpeech({ type, amount: n, currency: currency(), categoryName: cat ? cat.name : '', walletName: wallet().name }));
+        : buildConfirmSpeech({ type, amount: n, currency: currency(), categoryName: isSplit ? catName : (cat ? cat.name : ''), walletName: wallet().name }));
     });
     // Jour de l'opération : aujourd'hui par défaut ; hier, avant-hier, ou un autre jour (jamais dans le futur). On note souvent en fin de journée,
     // ou le lendemain : sans ça, la dépense d'hier était enregistrée à la date d'aujourd'hui.
@@ -1044,19 +1129,23 @@ export async function openEasyEntry(type) {
         .catch((err) => showToast(err?.code === 'not-allowed' ? t("Le micro n'est pas autorisé : autorisez-le dans les réglages du navigateur.") : t("Je n'ai rien entendu. Réessayez ou écrivez la note.")))
         .finally(() => { if (listening === session) listening = null; micBtn.classList.remove('is-listening'); micBtn.setAttribute('aria-pressed', 'false'); });
     });
-    body.querySelector('#easy-fix').addEventListener('click', () => { listening?.controller.stop(); go('amount'); });
+    body.querySelector('#easy-fix').addEventListener('click', () => { listening?.controller.stop(); state.splitRows = []; go('amount'); });
     body.querySelector('#easy-save').addEventListener('click', async (e) => {
       primeSpeech(); // avant tout await : la lecture de confirmation suit l'enregistrement
       listening?.controller.stop(); // une dictée en cours ne doit pas survivre à la fenêtre
       const saveBtn = e.currentTarget; // e.currentTarget vaut null après un await : on le garde avant
       saveBtn.disabled = true; // un seul enregistrement, même en cas de double toucher
-      const record = await recordTemplateNow({
-        type, walletId: state.walletId, targetWalletId: isTransfer ? state.targetId : null, categoryId: isTransfer ? null : state.categoryId,
-        amount: n, note: state.note.trim(), date: state.date, receiptBlob: isTransfer ? null : state.photo,
-        exceptional: type === 'expense' && state.exceptional !== null ? state.exceptional : undefined,
-        tags: isTransfer ? [] : state.tags,
-        auditNote: t('Saisie guidée (accueil facile)'),
-      });
+      // Achat divisé : une opération par catégorie, écrites ensemble (recordSplitNow) ; sinon l'enregistrement habituel.
+      const saved = isSplit
+        ? await recordSplitNow({ type, walletId: state.walletId, amount: n, note: state.note.trim(), date: state.date, receiptBlob: state.photo, tags: state.tags, auditNote: t('Saisie guidée (accueil facile)') }, state.splitRows)
+        : await recordTemplateNow({
+          type, walletId: state.walletId, targetWalletId: isTransfer ? state.targetId : null, categoryId: isTransfer ? null : state.categoryId,
+          amount: n, note: state.note.trim(), date: state.date, receiptBlob: isTransfer ? null : state.photo,
+          exceptional: type === 'expense' && state.exceptional !== null ? state.exceptional : undefined,
+          tags: isTransfer ? [] : state.tags,
+          auditNote: t('Saisie guidée (accueil facile)'),
+        });
+      const record = saved;
       if (!record) {
         saveBtn.disabled = false;
         showToast(t("Impossible d'enregistrer : ce portefeuille n'est plus disponible."));
@@ -1070,12 +1159,17 @@ export async function openEasyEntry(type) {
       notifyDataChanged('transactions');
       showToast(t('Enregistré.'), {
         actionLabel: t('Annuler'),
-        onAction: async () => { stopSpeaking(); await undoRecordedTemplate(record, t('Saisie guidée (annulation)')); notifyDataChanged('transactions'); showToast(t('Annulé.')); },
+        onAction: async () => {
+          stopSpeaking();
+          if (isSplit) await undoRecordedSplit(record, t('Saisie guidée (annulation)')); else await undoRecordedTemplate(record, t('Saisie guidée (annulation)'));
+          notifyDataChanged('transactions');
+          showToast(t('Annulé.'));
+        },
       });
       if (await isSpeakConfirmationsEnabled()) {
         speak(isTransfer
           ? buildTransferSavedSpeech({ amount: n, currency: cur, fromName: walletName, toName: targetName, balance: await getWalletBalance(walletId) })
-          : buildSavedSpeech({ type, amount: n, currency: cur, categoryName: cat ? cat.name : '', walletName, balance: await getWalletBalance(walletId) }));
+          : buildSavedSpeech({ type, amount: n, currency: cur, categoryName: isSplit ? catName : (cat ? cat.name : ''), walletName, balance: await getWalletBalance(walletId) }));
       }
     });
   }

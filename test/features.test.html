@@ -675,6 +675,62 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     eq('saisie guidée (étiquettes) : l\'enregistrement nettoie (espaces, doublons, non-texte, 30 caractères, dix au plus)', [tagged.tags.length, tagged.tags[0], tagged.tags[1].length], [10, 'a', 30]);
     await (await import('../js/db.js')).dbDelete(STORES.TRANSACTIONS, tagged.id);
   }
+  // Diviser entre plusieurs catégories : une opération par catégorie, liées, écrites ensemble, annulables
+  {
+    const dbm3 = await import('../js/db.js');
+    const { recordSplitNow: recSplit, undoRecordedSplit: undoSplit } = await import('../js/quick-templates.js');
+    const splitTx = async () => (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => x.splitGroupId);
+    const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
+    await openEasyEntry('expense'); press('[data-key="1"]'); press('[data-key="000"]'); press('#easy-next');
+    ok('division : l\'écran des catégories propose « Diviser entre plusieurs catégories »', !!modalRoot.querySelector('#easy-split-start'));
+    press('#easy-split-start');
+    ok('division : on demande une première partie, avec ce qu\'il reste à répartir', modalRoot.querySelector('.easy-question').textContent.includes('première partie') && /1\D*000/.test(modalRoot.querySelector('.easy-hint').textContent) && !modalRoot.querySelector('.easy-split-lines'));
+    press('[data-cat="c-e1"]');
+    press('[data-key="5"]'); press('[data-key="000"]'); press('[data-key="0"]');
+    ok('division : plus que ce qui reste → message et « Suivant » bloqué', !modalRoot.querySelector('#easy-split-toomuch').hidden && modalRoot.querySelector('#easy-next').disabled);
+    press('#easy-clear'); press('[data-key="3"]'); press('[data-key="000"]');
+    press('#easy-clear'); press('[data-key="3"]'); press('[data-key="0"]'); press('[data-key="0"]');
+    ok('division : un montant permis débloque « Suivant »', !modalRoot.querySelector('#easy-next').disabled && modalRoot.querySelector('#easy-split-toomuch').hidden);
+    press('#easy-next');
+    ok('division : la première partie est affichée et il reste 700', !!modalRoot.querySelector('.easy-split-lines') && modalRoot.querySelector('.easy-split-lines').textContent.includes('300') && /700/.test(modalRoot.querySelector('.easy-hint').textContent));
+    press('#easy-back');
+    ok('division : « Retour » défait la dernière partie (il reste de nouveau 1 000)', !modalRoot.querySelector('.easy-split-lines') && /1\D*000/.test(modalRoot.querySelector('.easy-hint').textContent));
+    press('[data-cat="c-e1"]'); press('[data-key="3"]'); press('[data-key="0"]'); press('[data-key="0"]'); press('#easy-next');
+    press('[data-cat="c-e2"]'); press('#easy-split-rest');
+    ok('division : « Tout le reste » pose 700', /700/.test(modalRoot.querySelector('#easy-split-num').textContent));
+    press('#easy-next');
+    ok('division : tout est réparti → le récapitulatif liste les deux parties, sans « exceptionnelle »', modalRoot.querySelector('.easy-question').textContent.includes("C'est bon") && modalRoot.querySelectorAll('.easy-summary .easy-summary-line').length >= 3 && !modalRoot.querySelector('#easy-exceptional'));
+    press('#easy-save'); await settle();
+    const grp = await splitTx();
+    eq('division : deux opérations liées (même groupe), 300 et 700, dans leurs catégories, même portefeuille et même jour', [grp.length, new Set(grp.map((x) => x.splitGroupId)).size, grp.map((x) => [x.amount, x.categoryId]).sort((a, b) => a[0] - b[0]), new Set(grp.map((x) => x.walletId)).size, new Set(grp.map((x) => x.date)).size], [2, 1, [[300, 'c-e1'], [700, 'c-e2']], 1, 1]);
+    ok('division : journalisée « Saisie guidée (accueil facile) » pour chaque ligne', (await dbGetAll(STORES.AUDIT_LOG)).filter((a) => grp.some((x) => x.id === a.entityId) && a.action === 'create' && a.note === 'Saisie guidée (accueil facile)').length === 2);
+    [...toastBox.querySelectorAll('button')].filter((b) => b.textContent.includes('Annuler')).pop()?.click(); await settle();
+    eq('division : « Annuler » retire toutes les lignes d\'un coup', (await splitTx()).length, 0);
+    // Tout sur une seule catégorie : ce n'est pas une division
+    await openEasyEntry('expense'); press('[data-key="1"]'); press('[data-key="8"]'); press('#easy-next'); press('#easy-split-start');
+    press('[data-cat="c-e1"]'); press('#easy-split-rest'); press('#easy-next');
+    ok('division : tout sur une seule catégorie retombe sur le cas simple (une ligne, pas de division)', !modalRoot.querySelector('.easy-split-lines') && modalRoot.querySelector('.easy-question').textContent.includes("C'est bon"));
+    press('#easy-save'); await settle();
+    const single = (await dbGetAll(STORES.TRANSACTIONS)).find((x) => x.amount === 18 && x.categoryId === 'c-e1' && !x.splitGroupId);
+    ok('division : cette opération simple est enregistrée sans groupe', !!single && (await splitTx()).length === 0);
+    // « Corriger » efface une division commencée
+    await openEasyEntry('expense'); press('[data-key="2"]'); press('[data-key="000"]'); press('#easy-next'); press('#easy-split-start');
+    press('[data-cat="c-e1"]'); press('[data-key="5"]'); press('[data-key="0"]'); press('[data-key="0"]'); press('#easy-next'); press('[data-cat="c-e2"]'); press('#easy-split-rest'); press('#easy-next');
+    press('#easy-fix'); press('#easy-next'); press('#easy-split-start');
+    ok('division : revenir par « Corriger » repart d\'une division vide', !modalRoot.querySelector('.easy-split-lines') && /2\D*000/.test(modalRoot.querySelector('.easy-hint').textContent));
+    modalRoot.innerHTML = '';
+    // La fonction d'enregistrement : refus, photo sur la première ligne seulement, annulation
+    const base = { type: 'expense', walletId: 'w-e1', amount: 1000, date: isoAgo(0) };
+    eq('division (fonction) : une seule ligne, une somme fausse ou un type de déplacement sont refusés', [
+      await recSplit(base, [{ categoryId: 'c-e1', amount: 1000 }]), await recSplit(base, [{ categoryId: 'c-e1', amount: 400 }, { categoryId: 'c-e2', amount: 500 }]),
+      await recSplit({ ...base, type: 'transfer' }, [{ categoryId: 'c-e1', amount: 400 }, { categoryId: 'c-e2', amount: 600 }]), await recSplit({ ...base, walletId: 'inconnu' }, [{ categoryId: 'c-e1', amount: 400 }, { categoryId: 'c-e2', amount: 600 }]),
+    ], [null, null, null, null]);
+    const withPhoto = await recSplit({ ...base, receiptBlob: new Blob(['photo'], { type: 'image/jpeg' }), tags: [' a ', 'a'], note: 'ticket' }, [{ categoryId: 'c-e1', amount: 333.33 }, { categoryId: 'c-e2', amount: 666.67 }]);
+    eq('division (fonction) : montants au centime près, photo sur la première ligne seulement, étiquettes et note sur chaque ligne', [withPhoto.map((x) => x.amount), withPhoto.map((x) => x.receiptBlob instanceof Blob), withPhoto.map((x) => x.tags), withPhoto.map((x) => x.note)], [[333.33, 666.67], [true, false], [['a'], ['a']], ['ticket', 'ticket']]);
+    await undoSplit(withPhoto);
+    eq('division (fonction) : annuler retire les deux lignes', (await splitTx()).length, 0);
+    for (const x of await dbGetAll(STORES.TRANSACTIONS)) if (x.amount === 18 && x.categoryId === 'c-e1') await dbm3.dbDelete(STORES.TRANSACTIONS, x.id);
+  }
   // Revue de code : alerte « plus que d'habitude » absente pour une dépense exceptionnelle ; choix gardé en revenant sur la même catégorie ; texte d'étiquette gardé
   {
     const dbm2 = await import('../js/db.js');

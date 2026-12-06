@@ -11,7 +11,7 @@
    « Suggestions » : opérations répétées trouvées dans l'historique, proposées sans configuration.
    ========================================================================== */
 
-import { STORES, dbGetAll, dbAdd, dbDelete, getSetting, setSetting, logAudit } from './db.js';
+import { STORES, dbGetAll, dbAdd, dbDelete, dbWriteBatch, getSetting, setSetting, logAudit } from './db.js';
 import { isDailyWallet, isInvestmentMovementExcluded, isExceptionalExpense, markExceptionalTransactions } from './ledger.js';
 import { uuid, todayISO, safeNumber, localISODate } from './utils.js';
 
@@ -128,6 +128,37 @@ export async function recordTemplateNow(template) {
   await dbAdd(STORES.TRANSACTIONS, record);
   await logAudit({ entityType: 'transaction', entityId: record.id, action: 'create', after: record, note: template.auditNote || 'favori' }); // « favori » seulement pour un vrai favori (tableau de bord)
   return record;
+}
+
+/** Enregistre UN achat (ou une recette) réparti entre plusieurs catégories (saisie guidée « Diviser ») : une transaction par catégorie, liées par un même
+    `splitGroupId` (comme le formulaire classique), écrites en UN SEUL lot atomique (jamais un achat à moitié enregistré). `rows` : `[{ categoryId, amount }]`,
+    au moins deux lignes dont la somme est EXACTEMENT `template.amount` (au centime) ; sinon `null`. Dépense ou recette, portefeuille COURANT seulement.
+    Étiquettes et note : sur chaque ligne ; la photo : sur la PREMIÈRE ligne seulement (pas une copie par ligne). L'exceptionnel suit la catégorie de chaque ligne.
+    Renvoie les enregistrements créés, ou `null` ; on les annule avec undoRecordedSplit(). */
+export async function recordSplitNow(template, rows) {
+  if (template.type !== 'expense' && template.type !== 'income') return null;
+  const cents = (n) => Math.round((Number(n) || 0) * 100);
+  const lines = (Array.isArray(rows) ? rows : []).map((r) => ({ categoryId: r.categoryId || null, cents: cents(r.amount) })).filter((r) => r.cents > 0);
+  if (lines.length < 2 || lines.reduce((s, r) => s + r.cents, 0) !== cents(template.amount)) return null;
+  const wallet = (await dbGetAll(STORES.WALLETS)).find((w) => w.id === template.walletId);
+  if (!wallet || !isDailyWallet(wallet)) return null;
+  const splitGroupId = uuid();
+  const date = pastOrTodayISO(template.date);
+  const tags = [...new Set((Array.isArray(template.tags) ? template.tags : []).filter((s) => typeof s === 'string').map((s) => s.trim().slice(0, 30)).filter(Boolean))].slice(0, 10);
+  const records = lines.map((r, i) => ({
+    id: uuid(), type: template.type, walletId: template.walletId, targetWalletId: null,
+    categoryId: r.categoryId, amount: r.cents / 100, date, note: template.note || '', tags: [...tags], reconciled: false, splitGroupId, createdAt: new Date().toISOString(),
+    ...(i === 0 && template.receiptBlob instanceof Blob && template.receiptBlob.size > 0 ? { receiptBlob: template.receiptBlob, receiptOptimized: true } : {}),
+  }));
+  await dbWriteBatch(records.map((value) => ({ store: STORES.TRANSACTIONS, type: 'add', value })));
+  for (const record of records) await logAudit({ entityType: 'transaction', entityId: record.id, action: 'create', after: record, note: template.auditNote || 'favori' });
+  return records;
+}
+
+/** Annule un achat divisé créé par recordSplitNow() : toutes ses lignes d'un coup. */
+export async function undoRecordedSplit(records, auditNote = 'favori (annulation)') {
+  await dbWriteBatch(records.map((record) => ({ store: STORES.TRANSACTIONS, type: 'delete', value: record.id })));
+  for (const record of records) await logAudit({ entityType: 'transaction', entityId: record.id, action: 'delete', before: record, note: auditNote });
 }
 
 /** Annule un enregistrement créé par recordTemplateNow(). */
