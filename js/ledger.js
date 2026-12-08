@@ -1128,25 +1128,25 @@ export async function getEnrichedTransactions({ limit = null, monthKey = null, w
   }));
 }
 
-/** Report d'enveloppe : cumul (budget - dépensé) de tous les mois BUDGÉTÉS avant monthKey pour
-    cette catégorie. Utilisé quand la catégorie a envelopeMode activé, pour que le solde non
-    dépensé (ou le dépassement) d'un mois se reporte sur le suivant, façon YNAB. */
+/** Report d'enveloppe : cumul (budget - dépensé) de tous les mois avant monthKey, à partir du premier
+    mois budgété de cette catégorie. Utilisé quand la catégorie a envelopeMode activé, pour que le solde
+    non dépensé (ou le dépassement) d'un mois se reporte sur le suivant, façon YNAB. Un mois sans budget
+    au milieu compte comme un budget de 0 : ce qui y a été dépensé sort bien de l'enveloppe. */
 export async function computeEnvelopeCarryover(categoryId, monthKey) {
   const { wallets, transactions, budgets, rates, baseCurrency } = await ctx();
   const walletCurrency = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
   const priorBudgets = budgets.filter((b) => b.categoryId === categoryId && b.month < monthKey && !b.period);
-  let carry = 0;
-  for (const b of priorBudgets) {
-    // debtId exclu, comme dans tous les autres agrégats mensuels de ce fichier (computeMonthSummary,
-    // computeBudgetVsActual, computeCategoryActuals...) : un mouvement de dette/créance catégorisé
-    // "Prêt"/"Créance" n'est pas une dépense discrétionnaire. Cet oubli faisait diverger le report
-    // d'enveloppe (qui l'incluait) de l'"actual" réellement affiché à l'écran (qui l'exclut déjà).
-    const actual = transactions
-      .filter((t) => t.type === 'expense' && t.categoryId === categoryId && !t.debtId && !isInvestmentMovementExcluded(t) && !isExceptionalExpense(t) && (t.date || '').startsWith(b.month))
-      .reduce((sum, t) => sum + toBase(Number(t.amount) || 0, walletCurrency[t.walletId] || baseCurrency, rates, baseCurrency), 0);
-    carry += (b.limit || 0) - actual;
-  }
-  return carry;
+  if (!priorBudgets.length) return 0;
+  const firstMonth = priorBudgets.reduce((first, b) => (b.month < first ? b.month : first), priorBudgets[0].month);
+  // debtId exclu, comme dans tous les autres agrégats mensuels de ce fichier (computeMonthSummary,
+  // computeBudgetVsActual, computeCategoryActuals...) : un mouvement de dette/créance catégorisé
+  // "Prêt"/"Créance" n'est pas une dépense discrétionnaire. Cet oubli faisait diverger le report
+  // d'enveloppe (qui l'incluait) de l'"actual" réellement affiché à l'écran (qui l'exclut déjà).
+  const spent = transactions
+    .filter((t) => t.type === 'expense' && t.categoryId === categoryId && !t.debtId && !isInvestmentMovementExcluded(t) && !isExceptionalExpense(t))
+    .filter((t) => { const month = (t.date || '').slice(0, 7); return month >= firstMonth && month < monthKey; })
+    .reduce((sum, t) => sum + toBase(Number(t.amount) || 0, walletCurrency[t.walletId] || baseCurrency, rates, baseCurrency), 0);
+  return priorBudgets.reduce((sum, b) => sum + (b.limit || 0), 0) - spent;
 }
 
 // Préfixes exacts posés par generateDueRecurring() (budgets.js) sur chaque transaction qu'elle

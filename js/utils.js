@@ -408,7 +408,7 @@ export async function confirmDialog(message, { title, confirmText, cancelText, d
   if (needPin) {
     try {
       const a = await import('./auth.js');
-      canBio = (await a.isBiometricAvailable()) && (await a.isBiometricConfigured());
+      canBio = (await a.isBiometricAvailable()) && (await a.isBiometricUsable());
     } catch { canBio = false; }
   }
   const secure = needPin || !!typeToConfirm;

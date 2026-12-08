@@ -2557,4 +2557,16 @@ const EN = {
   'Valider': 'Validate',
   'OK': 'OK',
   'Les codes ne correspondent pas.': 'The codes do not match.',
+
+  /* ---- Empreinte en pause avec un code aidant, format des dates à l'import ---- */
+  'En pause': 'Paused',
+  "L'empreinte est en pause tant qu'un code aidant est défini.": 'Fingerprint unlock is paused while a helper code is set.',
+  "L'empreinte est en pause tant qu'un code aidant est défini : le téléphone accepterait aussi celle de votre proche, avec tous vos droits.": "Fingerprint unlock is paused while a helper code is set: the phone would also accept your relative's fingerprint, with all your rights.",
+  "Code aidant enregistré. L'empreinte est en pause : ouvrez avec votre code.": 'Helper code saved. Fingerprint unlock is paused: open the app with your code.',
+  'Format des dates': 'Date format',
+  'Jour / Mois / Année (31/12/2026)': 'Day / Month / Year (31/12/2026)',
+  'Mois / Jour / Année (12/31/2026)': 'Month / Day / Year (12/31/2026)',
+  'Ce fichier mélange les deux formats : les dates impossibles seront ignorées.': 'This file mixes both formats: impossible dates will be skipped.',
+  "Format reconnu d'après le fichier.": 'Format recognised from the file.',
+  'Le fichier ne permet pas de trancher : vérifiez ce choix.': 'The file does not settle it: check this choice.',
 };

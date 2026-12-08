@@ -480,20 +480,21 @@ export async function analyzeTransactionsCsv(file) {
   return { format: isDjignanFormat ? 'djignan' : 'generic', headerCells, rows, delimiter };
 }
 
-/** Détecte un doublon probable : même portefeuille, même date, montant quasi identique, même
-    type ET même note — cas typique d'un relevé réimporté sur une période qui chevauche un import
-    précédent (la ligne source est alors strictement identique, note comprise). Sans la note, deux
-    dépenses réelles et distinctes mais de même montant le même jour (ex: deux déjeuners à 15€)
-    étaient silencieusement fusionnées : la 2e disparaissait, sous-comptant les dépenses réelles et
-    laissant le solde de l'app dériver au-dessus du solde bancaire réel au fil des réimports. */
-function isDuplicateTransaction(existingTransactions, candidate) {
-  return existingTransactions.some((t) =>
-    t.walletId === candidate.walletId
-    && t.date === candidate.date
-    && t.type === candidate.type
-    && Math.abs((t.amount || 0) - candidate.amount) < 0.005
-    && (t.note || '') === (candidate.note || '')
-  );
+/** Détecte les doublons d'un import : même portefeuille (et même destination pour un déplacement), même date, même montant,
+    même type ET même note — cas typique d'un relevé réimporté sur une période qui chevauche un import précédent.
+    Seules les opérations DÉJÀ en base comptent, et chacune n'écarte qu'UNE ligne du fichier : deux lignes identiques d'un même
+    relevé (deux retraits de 5 000 le même jour) sont deux vraies opérations, et réimporter le fichier ne double toujours rien.
+    Renvoie une fonction « cette ligne est-elle déjà là ? », à appeler une fois par ligne. */
+function duplicateMatcher(existingTransactions) {
+  const keyOf = (t) => JSON.stringify([t.walletId, t.targetWalletId || '', t.date, t.type, Math.round((t.amount || 0) * 100), t.note || '']);
+  const left = new Map();
+  for (const t of existingTransactions) left.set(keyOf(t), (left.get(keyOf(t)) || 0) + 1);
+  return (candidate) => {
+    const key = keyOf(candidate);
+    const count = left.get(key) || 0;
+    if (count) left.set(key, count - 1);
+    return count > 0;
+  };
 }
 
 /** Importe des lignes déjà parsées au format Djignan (Date;Type;Portefeuille;...). Crée les portefeuilles/catégories manquants.
@@ -501,7 +502,7 @@ function isDuplicateTransaction(existingTransactions, candidate) {
 export async function importDjignanCsvRows(rows) {
   const wallets = await dbGetAll(STORES.WALLETS);
   const categories = await dbGetAll(STORES.CATEGORIES);
-  const existingTransactions = await dbGetAll(STORES.TRANSACTIONS);
+  const isDuplicate = duplicateMatcher(await dbGetAll(STORES.TRANSACTIONS));
   // Ce que l'import CRÉE (portefeuilles, catégories, transactions) est écrit à la fin en UN SEUL lot atomique (dbWriteBatch) : avant, chaque transaction
   // s'écrivait seule et les portefeuilles/catégories créés par l'import en dernier — un import interrompu (quota plein, onglet tué) laissait des
   // transactions rattachées à un portefeuille jamais écrit, invisibles. Maintenant tout ou rien, et bien plus rapide (une transaction IndexedDB).
@@ -563,8 +564,7 @@ export async function importDjignanCsvRows(rows) {
       note: (note || '').replace(/^'(?=[=+\-@\t\r])/, ''), reconciled: ['oui', 'yes'].includes((reconciledStr || '').toLowerCase()),
       createdAt: new Date().toISOString(),
     };
-    if (isDuplicateTransaction(existingTransactions, tx)) { skipped++; continue; }
-    existingTransactions.push(tx);
+    if (isDuplicate(tx)) { skipped++; continue; }
     newTransactions.push(tx);
   }
   await dbWriteBatch([
@@ -624,20 +624,37 @@ function isRealCalendarDate(y, m, d) {
   return d <= new Date(y, m, 0).getDate();
 }
 
-/** Accepte YYYY-MM-DD ou JJ/MM/AAAA (avec /, . ou - comme séparateur) — format usuel des relevés bancaires européens. */
-function parseFlexibleDate(raw) {
+const SLASHED_DATE = /^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/;
+
+/** Accepte YYYY-MM-DD, ou JJ/MM/AAAA (avec /, . ou - comme séparateur) — format usuel des relevés bancaires européens —,
+    ou MM/JJ/AAAA quand `order` vaut 'mdy' (voir detectDateOrder). */
+export function parseFlexibleDate(raw, order = 'dmy') {
   if (!raw) return null;
   const s = raw.trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return isRealCalendarDate(+m[1], +m[2], +m[3]) ? `${m[1]}-${m[2]}-${m[3]}` : null;
-  m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
-  if (m) return isRealCalendarDate(+m[3], +m[2], +m[1]) ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
-  return null;
+  m = s.match(SLASHED_DATE);
+  if (!m) return null;
+  const [day, month] = order === 'mdy' ? [m[2], m[1]] : [m[1], m[2]];
+  return isRealCalendarDate(+m[3], +month, +day) ? `${m[3]}-${month.padStart(2, '0')}-${day.padStart(2, '0')}` : null;
+}
+
+/** Devine l'ordre jour/mois d'une colonne entière : un nombre au-dessus de 12 ne peut être qu'un jour.
+    `certain` : le fichier tranche tout seul ; `conflict` : il contient des preuves des deux ordres. Dans le doute, JJ/MM/AAAA. */
+export function detectDateOrder(values) {
+  let dmy = false, mdy = false;
+  for (const value of values) {
+    const m = String(value || '').trim().match(SLASHED_DATE);
+    if (!m) continue;
+    if (+m[1] > 12 && +m[2] <= 12) dmy = true;
+    if (+m[2] > 12 && +m[1] <= 12) mdy = true;
+  }
+  return { order: mdy && !dmy ? 'mdy' : 'dmy', certain: dmy !== mdy, conflict: dmy && mdy };
 }
 
 /** Importe des lignes de relevé bancaire générique selon un mapping de colonnes choisi par
     l'utilisateur. mapping: { walletId, dateCol, noteCol, amountMode: 'single'|'debitCredit',
-    amountCol, invertSign, debitCol, creditCol }. La catégorie est devinée via guessCategoryId()
+    amountCol, invertSign, debitCol, creditCol, dateOrder: 'dmy'|'mdy' (deviné sur la colonne si absent) }. La catégorie est devinée via guessCategoryId()
     (ledger.js — règles explicites de Budgets > Règles puis ressemblance avec des transactions
     déjà catégorisées, partagé avec la Saisie express), sinon laissée vide.
     Retourne { imported, skipped, invalid } — skipped compte les lignes ignorées car déjà
@@ -651,6 +668,8 @@ export async function importGenericCsvRows(rows, mapping) {
   if (!wallet) throw new Error(tr('Portefeuille introuvable.'));
 
   const allTransactions = await dbGetAll(STORES.TRANSACTIONS);
+  const isDuplicate = duplicateMatcher(allTransactions);
+  const dateOrder = mapping.dateOrder || detectDateOrder(rows.map((cols) => cols[mapping.dateCol])).order;
   const categorizationRules = await dbGetAll(STORES.CATEGORIZATION_RULES);
 
   // Une devise sans décimales (F CFA…) : « 15.000 » ne peut être que 15 000 ; une devise à décimales : le doute est compté et signalé (`ambiguous`).
@@ -659,7 +678,7 @@ export async function importGenericCsvRows(rows, mapping) {
   const newTransactions = [];
   let skipped = 0, invalid = 0, ambiguous = 0;
   for (const cols of rows) {
-    const date = parseFlexibleDate(cols[mapping.dateCol]);
+    const date = parseFlexibleDate(cols[mapping.dateCol], dateOrder);
     if (!date) { invalid++; continue; }
     const note = mapping.noteCol != null ? (cols[mapping.noteCol] || '').trim().slice(0, 140) : '';
     const doubtBefore = numberContext.ambiguous;
@@ -684,7 +703,7 @@ export async function importGenericCsvRows(rows, mapping) {
       categoryId: null, amount, date, note,
       reconciled: false, createdAt: new Date().toISOString(),
     };
-    if (isDuplicateTransaction(allTransactions, tx)) { skipped++; continue; } // avant de deviner la catégorie : une ligne ignorée ne coûte rien de plus
+    if (isDuplicate(tx)) { skipped++; continue; } // avant de deviner la catégorie : une ligne ignorée ne coûte rien de plus
     // Règles et transactions lues UNE fois (avant : deux tables entières relues à chaque ligne) ; chaque ligne ajoutée apprend aux suivantes.
     tx.categoryId = guessCategoryFrom(note, type, categorizationRules, allTransactions);
     allTransactions.push(tx);

@@ -471,6 +471,7 @@ function wireRecapPanel(container, monthKey) {
     if (outcome === 'downloaded') showToast(t("Image téléchargée : envoyez-la depuis votre galerie."));
   });
   panel.querySelector('#recap-copy-btn').addEventListener('click', async () => {
+    assertOwner();
     const recap = await loadMonthlyRecap(monthKey);
     try { await navigator.clipboard.writeText(recapAsText(recap, { hideAmounts: hide() })); showToast(t('Texte copié.')); }
     catch { showToast(t("Impossible de copier : sélectionnez le texte à la main.")); }
@@ -510,6 +511,7 @@ function wireAnnualRecapPanel(container, year) {
     if (outcome === 'downloaded') showToast(t("Image téléchargée : envoyez-la depuis votre galerie."));
   });
   panel.querySelector('#annual-recap-copy-btn').addEventListener('click', async () => {
+    assertOwner();
     const recap = await loadAnnualRecap(year);
     try { await navigator.clipboard.writeText(annualAsText(recap, { hideAmounts: hide() })); showToast(t('Texte copié.')); }
     catch { showToast(t("Impossible de copier : sélectionnez le texte à la main.")); }

@@ -9,7 +9,7 @@
    « nouvelle dette » lui sont passées en paramètres, pour éviter un import circulaire.
    ========================================================================== */
 
-import { getSetting, setSetting } from '../db.js';
+import { getSetting, setSetting, assertOwner } from '../db.js';
 import { formatCurrency, formatDate, escapeHtml, openModal, showToast, openExternalUrl, openSmsUrl, canSendSms, todayISO } from '../utils.js';
 import { t } from '../i18n.js';
 import { icon as svgIcon } from '../icons.js';
@@ -146,6 +146,7 @@ export function summarizePeople(debts, payments) {
 /** Fenêtre de relance : numéro, message modifiable, puis WhatsApp / SMS / copier. Les liens sont ouverts
     DANS le clic (avant tout await) : Safari et certains navigateurs mobiles bloquent sinon la fenêtre. */
 export async function openReminderModal({ name, phone = '', amounts, dueDate = null, senderName = '' }) {
+  assertOwner(); // un aidant n'envoie ni ne copie de relance : le nom et le montant sortiraient de l'appareil
   const message = buildReminderMessage({ name, amounts, dueDate, senderName });
   const last = await getLastReminder(name);
   const sms = canSendSms();
@@ -261,6 +262,7 @@ export async function openPersonLedger(personName, debts, payments, actions = {}
   });
 
   modal.el.querySelector('#person-share-btn').addEventListener('click', async () => {
+    assertOwner(); // un aidant lit le relevé à l'écran mais ne le sort pas de l'appareil
     const text = statementAsText(statement);
     try {
       if (navigator.share) { await navigator.share({ title: t('Relevé — {name}', { name: statement.name }), text }); return; }

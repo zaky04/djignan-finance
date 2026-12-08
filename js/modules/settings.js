@@ -13,7 +13,7 @@ import {
   analyzeTransactionsCsv, importDjignanCsvRows, importGenericCsvRows, exportTransactionsCsv,
   isFileSystemAccessSupported, chooseAutoBackupDirectory, getAutoBackupDirectory, clearAutoBackupDirectory,
   estimateBackupSize, optimizeStoredReceipts, formatBytes, importDoneMessage,
-  getAutoBackupLastError, reauthorizeAutoBackupDirectory,
+  getAutoBackupLastError, reauthorizeAutoBackupDirectory, detectDateOrder,
 } from '../backup.js';
 import { isNotificationSupported, getNotificationPermission, requestNotificationPermission, checkAndNotify } from '../notifications.js';
 import { renderCloudBackupSection } from '../firebase-sync.js';
@@ -46,6 +46,13 @@ function openCsvMappingModal(analysis) {
       <p class="fs-13 c-muted mb-12">${t("Ce fichier ne correspond pas au format d'export Djignan. Indiquez à quoi correspond chaque colonne pour l'importer quand même ({count} ligne(s) détectée(s)).", { count: rows.length })}</p>
       <div class="form-row"><label>${t('Portefeuille de destination')}</label><select name="walletId" id="csv-map-wallet" required></select></div>
       <div class="form-row"><label>${t('Colonne Date')}</label><select name="dateCol">${colOptions}</select></div>
+      <div class="form-row"><label for="csv-map-date-order">${t('Format des dates')}</label>
+        <select name="dateOrder" id="csv-map-date-order">
+          <option value="dmy">${t('Jour / Mois / Année (31/12/2026)')}</option>
+          <option value="mdy">${t('Mois / Jour / Année (12/31/2026)')}</option>
+        </select>
+        <p class="fs-12 c-muted mt-4" id="csv-map-date-hint"></p>
+      </div>
       <div class="form-row"><label>${t('Colonne Description / libellé (optionnel)')}</label><select name="noteCol"><option value="">${t('Aucune')}</option>${colOptions}</select></div>
       <div class="form-row"><label>${t('Format du montant')}</label>
         <select name="amountMode" id="csv-map-amount-mode">
@@ -72,6 +79,18 @@ function openCsvMappingModal(analysis) {
       : `<option value="">${t("Créez un portefeuille d'abord")}</option>`;
   })();
 
+  // Format deviné sur la colonne choisie ; l'utilisateur garde le dernier mot.
+  const dateColSelect = modal.el.querySelector('[name="dateCol"]');
+  const guessDateOrder = () => {
+    const { order, certain, conflict } = detectDateOrder(rows.map((cols) => cols[Number(dateColSelect.value)]));
+    modal.el.querySelector('#csv-map-date-order').value = order;
+    modal.el.querySelector('#csv-map-date-hint').textContent = conflict
+      ? t('Ce fichier mélange les deux formats : les dates impossibles seront ignorées.')
+      : certain ? t("Format reconnu d'après le fichier.") : t('Le fichier ne permet pas de trancher : vérifiez ce choix.');
+  };
+  dateColSelect.addEventListener('change', guessDateOrder);
+  guessDateOrder();
+
   const modeSelect = modal.el.querySelector('#csv-map-amount-mode');
   const singleFields = modal.el.querySelector('#csv-map-single-fields');
   const debitCreditFields = modal.el.querySelector('#csv-map-debit-credit-fields');
@@ -88,6 +107,7 @@ function openCsvMappingModal(analysis) {
     const mapping = {
       walletId: fd.get('walletId'),
       dateCol: parseInt(fd.get('dateCol'), 10),
+      dateOrder: fd.get('dateOrder'),
       noteCol: fd.get('noteCol') !== '' ? parseInt(fd.get('noteCol'), 10) : null,
       amountMode: fd.get('amountMode'),
       amountCol: parseInt(fd.get('amountCol'), 10),
@@ -136,6 +156,7 @@ export const AUTO_LOCK_OPTIONS = [[0, 'Jamais'], [1, '1 minute'], [5, '5 minutes
 async function renderSecuritySection(container) {
   const bioSupported = await isBiometricAvailable();
   const bioConfigured = await isBiometricConfigured();
+  const bioPaused = await isHelperConfigured(); // voir isBiometricUsable (auth.js)
   const autoLockMinutes = await getSetting('autoLockMinutes', 0);
   const privacyAutoHide = await getSetting('privacyAutoHide', false);
 
@@ -152,11 +173,12 @@ async function renderSecuritySection(container) {
         <span class="stat-row-label">${t('Déverrouillage biométrique')}</span>
         <span>
           ${!bioSupported ? `<span class="badge">${t('Non disponible sur cet appareil')}</span>` : `
-            <span class="badge ${bioConfigured ? 'badge-pos' : ''}">${bioConfigured ? t('Activée') : t('Désactivée')}</span>
-            <button type="button" class="btn btn-ghost ml-8" id="bio-toggle-btn">${bioConfigured ? t('Désactiver') : t('Activer')}</button>
+            <span class="badge ${bioConfigured && !bioPaused ? 'badge-pos' : ''}">${bioPaused ? t('En pause') : bioConfigured ? t('Activée') : t('Désactivée')}</span>
+            ${bioPaused && !bioConfigured ? '' : `<button type="button" class="btn btn-ghost ml-8" id="bio-toggle-btn">${bioConfigured ? t('Désactiver') : t('Activer')}</button>`}
           `}
         </span>
       </div>
+      ${bioSupported && bioPaused ? `<p class="fs-12 c-muted mt-4">${t("L'empreinte est en pause tant qu'un code aidant est défini : le téléphone accepterait aussi celle de votre proche, avec tous vos droits.")}</p>` : ''}
       <label class="stat-row mt-10" style="cursor:pointer;">
         <span class="stat-row-label">${t("Mode discret : masquer les montants à chaque ouverture")}</span>
         <input type="checkbox" id="privacy-auto-hide" ${privacyAutoHide ? 'checked' : ''}>
@@ -188,6 +210,7 @@ async function renderSecuritySection(container) {
       if (helperRemoved) showToast(t("Le code aidant a été retiré (il doit avoir le même nombre de chiffres que votre code). Redéfinissez-en un si besoin."), { duration: 8000 });
       e.target.reset();
       renderHelperSection(document.getElementById('settings-helper'));
+      if (helperRemoved) renderSecuritySection(container);
     } catch (err) {
       showToast(err.message || t('Erreur lors du changement de PIN.'));
     }
@@ -846,8 +869,9 @@ async function renderHelperSection(container) {
     if (fd.get('code') !== fd.get('code2')) { showToast(t('Les codes ne correspondent pas.')); return; }
     try {
       await setupHelperPin(String(fd.get('code')), String(fd.get('ownerPin')));
-      showToast(t('Code aidant enregistré.'));
+      showToast(await isBiometricConfigured() ? t("Code aidant enregistré. L'empreinte est en pause : ouvrez avec votre code.") : t('Code aidant enregistré.'), { duration: 6000 });
       renderHelperSection(container);
+      renderSecuritySection(document.getElementById('settings-security'));
     } catch (err) {
       showToast(err.message || t('Erreur lors de la définition du code aidant.'));
     }
@@ -857,6 +881,7 @@ async function renderHelperSection(container) {
     await removeHelperPin();
     showToast(t('Code aidant retiré.'));
     renderHelperSection(container);
+    renderSecuritySection(document.getElementById('settings-security'));
   });
 }
 

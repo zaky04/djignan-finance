@@ -14,7 +14,7 @@
    La logique de calendrier (roundDate, currentRoundIndex…) est pure et testée hors navigateur.
    ========================================================================== */
 
-import { STORES, dbGetAll, dbWriteBatch, logAudit, getSetting } from '../db.js';
+import { STORES, dbGetAll, dbWriteBatch, logAudit, getSetting, assertOwner } from '../db.js';
 import { isDailyWallet } from '../ledger.js';
 import { uuid, formatCurrency, formatDate, escapeHtml, todayISO, localISODate, openModal, confirmDialog, showToast, safeNumber, currencySelectHtml, wireCurrencySelect, readCurrencyValue, openExternalUrl } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
@@ -240,7 +240,9 @@ async function openTontineDetail(tontineId, roundIndex = null) {
     }
   }));
 
-  modal.el.querySelectorAll('[data-remind]').forEach((btn) => btn.addEventListener('click', () => {
+  // `async` pour que le refus fait à l'aidant devienne le message habituel ; le lien reste ouvert DANS le clic.
+  modal.el.querySelectorAll('[data-remind]').forEach((btn) => btn.addEventListener('click', async () => {
+    assertOwner();
     const member = tontine.members.find((m) => m.id === btn.dataset.remind);
     const sender = [profile.firstName, profile.lastName].filter(Boolean).join(' ');
     const message = tr('Bonjour {name}, petit rappel pour la tontine « {tontine} » : la cotisation du tour {n} ({amount}) n\'est pas encore reçue. Merci !', {

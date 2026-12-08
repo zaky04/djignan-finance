@@ -8,7 +8,7 @@
    buildMonthlyRecap est pur (aucun accès base) et testé hors navigateur ; loadMonthlyRecap le nourrit.
    ========================================================================== */
 
-import { STORES, dbGetAll, getSetting } from './db.js';
+import { STORES, dbGetAll, getSetting, assertOwner } from './db.js';
 import { isInvestmentMovementExcluded, isExceptionalExpense, markExceptionalTransactions } from './ledger.js';
 import { convertAmount, formatCurrency, formatMonthLabel, formatDate, monthKeyOffset } from './utils.js';
 import { t as tr } from './i18n.js';
@@ -184,6 +184,7 @@ export function renderRecapCard(recap, { hideAmounts = false } = {}) {
 
 /** Partage l'image (Web Share avec fichier) ; à défaut, la télécharge. Renvoie 'shared' | 'downloaded' | 'cancelled'. */
 export async function shareRecapImage(recap, opts = {}) {
+  assertOwner(); // bilan du mois et de l'année : réservé au propriétaire (un aidant ne sort rien de l'appareil)
   const blob = await renderRecapCard(recap, opts);
   const file = new File([blob], `djignan-bilan-${recap.fileKey || recap.monthKey}.png`, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) {

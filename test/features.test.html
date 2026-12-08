@@ -1546,7 +1546,9 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   const newNames = walletsAfter.filter((w) => ['Banque Neuve', 'Caisse Neuve'].includes(w.name));
   const djTx = (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => newNames.some((w) => w.id === x.walletId));
   const djCats = (await dbGetAll(STORES.CATEGORIES)).filter((c) => ['Courses', 'Salaire'].includes(c.name));
-  eq('import Djignan : 3 lignes importées, le doublon et la ligne illisible ignorés', [djResult.imported, djResult.skipped, djTx.length], [3, 1, 3]);
+  eq('import Djignan : 4 lignes importées (les deux lignes identiques gardées), la ligne illisible ignorée', [djResult.imported, djResult.skipped, djTx.length], [4, 0, 4]);
+  const djAgain = await importDjignan(djRows);
+  eq('import Djignan : réimporter le même fichier ne double rien', [djAgain.imported, djAgain.skipped], [0, 4]);
   eq('import Djignan : les deux portefeuilles et les deux catégories créés existent, une seule fois chacun', [newNames.length, djCats.map((c) => [c.name, c.type]).sort()], [2, [['Courses', 'expense'], ['Salaire', 'income']]]);
   ok('import Djignan : chaque transaction importée pointe vers un portefeuille qui existe', djTx.every((x) => walletsAfter.some((w) => w.id === x.walletId) && (!x.targetWalletId || walletsAfter.some((w) => w.id === x.targetWalletId))));
   eq('import Djignan : « oui » = pointée, devise XOF des portefeuilles créés', [djTx.find((x) => x.type === 'income').reconciled, djTx.find((x) => x.type === 'expense').reconciled, [...new Set(newNames.map((w) => w.currency))]], [true, false, ['XOF']]);
@@ -1581,7 +1583,7 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   const genRows = [['2026-10-01', 'Plein essencerv station', '-8.000'], ['2026-10-01', 'Plein essencerv station', '-8.000'], ['2026-10-03', 'essencerv bis', '-4.000']];
   const genRes = await importGen(genRows, { walletId: 'w-rv-xof', dateCol: 0, noteCol: 1, amountMode: 'single', amountCol: 2, invertSign: false });
   const genTx = (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => x.walletId === 'w-rv-xof');
-  eq('import (relevé) : la règle donne la catégorie, une ligne identique du même fichier est un doublon, les montants F CFA sont lus', [genRes.imported, genRes.skipped, genTx.every((x) => x.categoryId === 'c-rv-fuel'), genTx.map((x) => x.amount).sort((a, b) => a - b)], [2, 1, true, [4000, 8000]]);
+  eq('import (relevé) : la règle donne la catégorie, deux lignes identiques d\'un même fichier sont gardées, les montants F CFA sont lus', [genRes.imported, genRes.skipped, genTx.every((x) => x.categoryId === 'c-rv-fuel'), genTx.map((x) => x.amount).sort((a, b) => a - b)], [3, 0, true, [4000, 8000, 8000]]);
 
   // 2. Djignan : devises cohérentes, apostrophe de l'export retirée, rien de créé pour une ligne refusée
   const djRows = [
@@ -1595,8 +1597,8 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   const djRes = await importDj(djRows);
   const walletsNow = await dbGetAll(STORES.WALLETS);
   const djTx = (await dbGetAll(STORES.TRANSACTIONS)).filter((x) => ['w-rv-xof', 'w-rv-eur'].includes(x.walletId) && x.date >= '2026-10-05');
-  eq('import Djignan : transferts entre devises et ligne dont la devise contredit son portefeuille refusés (comptés), les autres importées', [djRes.imported, djRes.skipped, djRes.invalid], [2, 1, 3]);
-  eq('import Djignan : l\'apostrophe de l\'export est retirée de la note ; une devise vide prend celle du portefeuille', [djTx.map((x) => x.note).sort(), djTx.every((x) => x.walletId === 'w-rv-xof')], [['-5 000 remboursement', 'devise vide'], true]);
+  eq('import Djignan : transferts entre devises et ligne dont la devise contredit son portefeuille refusés (comptés), les autres importées', [djRes.imported, djRes.skipped, djRes.invalid], [3, 0, 3]);
+  eq('import Djignan : l\'apostrophe de l\'export est retirée de la note ; une devise vide prend celle du portefeuille', [djTx.map((x) => x.note).sort(), djTx.every((x) => x.walletId === 'w-rv-xof')], [['-5 000 remboursement', '-5 000 remboursement', 'devise vide'], true]);
   ok('import Djignan : une ligne refusée ne laisse aucun portefeuille vide derrière elle', !walletsNow.some((w) => w.name === 'Caisse neuve revue'));
   const djAgain = await importDj(djRows);
   eq('import Djignan : réimporter son propre export ne duplique rien (même la note à apostrophe)', [djAgain.imported, djAgain.skipped], [0, 3]);
@@ -2508,6 +2510,71 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   eq('bouton Retour (clic sur la croix du dessus) : seule la dernière fenêtre se ferme', [backA, backB], [0, 1]);
   esc();
   mrStack.remove();
+  await wipeAllData();
+}
+
+// ---------- Points en attente : sorties de l'aidant, empreinte, doublons, dates, report d'enveloppe ----------
+{
+  const dbx = await import('../js/db.js');
+  const auth = await import('../js/auth.js');
+  const { shareRecapImage } = await import('../js/monthly-recap.js');
+  const { openReminderModal, openPersonReminder } = await import('../js/modules/person-ledger.js');
+  const { importGenericCsvRows, parseFlexibleDate, detectDateOrder } = await import('../js/backup.js');
+  const { computeEnvelopeCarryover } = await import('../js/ledger.js');
+  await wipeAllData();
+
+  const rejects = async (fn) => { try { await fn(); return false; } catch (e) { return e.name === 'HelperRestrictedError'; } };
+  const debts = [{ id: 'd-x', type: 'receivable', personName: 'Awa', currency: 'XOF', principal: 5000, startDate: '2026-01-05', status: 'active' }];
+  dbx.setAccessRole('helper');
+  eq('aidant : ni image du bilan, ni relance (directe ou depuis une créance)', [
+    await rejects(() => shareRecapImage({ monthKey: '2026-01' })),
+    await rejects(() => openReminderModal({ name: 'Awa', amounts: [{ currency: 'XOF', value: 5000 }] })),
+    await rejects(() => openPersonReminder('Awa', debts, [])),
+  ], [true, true, true]);
+  dbx.setAccessRole('owner');
+
+  await dbx.setSetting('biometricCredentialId', 'AAAA');
+  await dbx.setSetting('biometricPublicKeySpki', 'AAAA');
+  const usableAlone = await auth.isBiometricUsable();
+  await dbx.setSetting('helperPinHash', 'AAAA');
+  const refused = await auth.verifyBiometric().then(() => false, () => true);
+  eq('empreinte : utilisable seule, en pause dès qu\'un code aidant existe', [usableAlone, await auth.isBiometricUsable(), refused], [true, false, true]);
+  await dbx.setSetting('helperPinHash', null);
+  eq('empreinte : elle revient quand le code aidant est retiré', await auth.isBiometricUsable(), true);
+
+  eq('dates : un jour au-dessus de 12 désigne l\'ordre du fichier', [
+    detectDateOrder(['03/04/2026', '25/04/2026']), detectDateOrder(['03/04/2026', '04/25/2026']),
+    detectDateOrder(['03/04/2026']), detectDateOrder(['25/04/2026', '04/25/2026', '2026-01-01', '', undefined]),
+  ], [
+    { order: 'dmy', certain: true, conflict: false }, { order: 'mdy', certain: true, conflict: false },
+    { order: 'dmy', certain: false, conflict: false }, { order: 'dmy', certain: false, conflict: true },
+  ]);
+  eq('dates : lecture dans l\'ordre demandé, les dates impossibles restent refusées', [
+    parseFlexibleDate('03/04/2026'), parseFlexibleDate('03/04/2026', 'mdy'), parseFlexibleDate('4/25/2026', 'mdy'),
+    parseFlexibleDate('25/04/2026', 'mdy'), parseFlexibleDate('2026-04-03', 'mdy'),
+  ], ['2026-04-03', '2026-03-04', '2026-04-25', null, '2026-04-03']);
+
+  await dbAdd(STORES.WALLETS, { id: 'w-pt', name: 'Caisse points', type: 'cash', currency: 'XOF', initialBalance: 0, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
+  const mapping = { walletId: 'w-pt', dateCol: 0, noteCol: 1, amountMode: 'single', amountCol: 2, invertSign: false };
+  const usRows = [['03/04/2026', 'Retrait', '-5000'], ['03/04/2026', 'Retrait', '-5000'], ['03/25/2026', '', '-100']];
+  const first = await importGenericCsvRows(usRows, mapping);
+  eq('relevé américain : ordre deviné sur la colonne, les deux retraits identiques sont gardés', [first.imported, first.skipped, first.invalid, (await dbGetAll(STORES.TRANSACTIONS)).map((x) => x.date).sort()], [3, 0, 0, ['2026-03-04', '2026-03-04', '2026-03-25']]);
+  const more = await importGenericCsvRows([...usRows, usRows[0]], mapping);
+  eq('relevé réimporté avec un retrait de plus : seul le nouveau entre', [more.imported, more.skipped], [1, 3]);
+  const forced = await importGenericCsvRows([['05/06/2026', 'Choix manuel', '-1']], { ...mapping, dateOrder: 'mdy' });
+  eq('relevé : le format choisi à la main l\'emporte', [forced.imported, (await dbGetAll(STORES.TRANSACTIONS)).find((x) => x.note === 'Choix manuel').date], [1, '2026-05-06']);
+
+  const spend = (id, date, amount) => dbAdd(STORES.TRANSACTIONS, { id, type: 'expense', walletId: 'w-pt', categoryId: 'c-env', amount, date, note: '', createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbAdd(STORES.BUDGETS, { id: 'b-1', categoryId: 'c-env', month: '2026-01', limit: 1000 });
+  await dbAdd(STORES.BUDGETS, { id: 'b-3', categoryId: 'c-env', month: '2026-03', limit: 1000 });
+  await spend('e-0', '2025-12-10', 999); // avant le premier budget : l'enveloppe n'existait pas
+  await spend('e-1', '2026-01-10', 400);
+  await spend('e-2', '2026-02-10', 300); // mois sans budget
+  await spend('e-3', '2026-03-10', 100);
+  eq('enveloppe : un mois sans budget compte pour 0, rien avant le premier budget', [
+    await computeEnvelopeCarryover('c-env', '2026-01'), await computeEnvelopeCarryover('c-env', '2026-02'),
+    await computeEnvelopeCarryover('c-env', '2026-03'), await computeEnvelopeCarryover('c-env', '2026-04'),
+  ], [0, 600, 300, 1200]);
   await wipeAllData();
 }
 

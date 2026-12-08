@@ -8,7 +8,7 @@
    sauvegardes. Affichés en tête de l'écran « Partage de dépenses ».
    ========================================================================== */
 
-import { STORES, dbGetAll, dbAdd, dbWriteBatch, logAudit, getSetting } from '../db.js';
+import { STORES, dbGetAll, dbAdd, dbWriteBatch, logAudit, getSetting, assertOwner } from '../db.js';
 import { uuid, formatCurrency, formatDate, escapeHtml, todayISO, openModal, confirmDialog, showToast, safeNumber, currencySelectHtml, wireCurrencySelect, readCurrencyValue, onceSubmit, amountForOption, openExternalUrl, openSmsUrl, canSendSms } from '../utils.js';
 import { whatsappUrl, smsUrl } from './person-ledger.js';
 import { notifyDataChanged } from '../state.js';
@@ -329,6 +329,7 @@ async function openContributionModal(project, allProjects) {
     Les liens sont ouverts DANS le clic (avant tout await) : Safari et certains navigateurs mobiles bloquent sinon la fenêtre.
     Sans numéro, WhatsApp laisse choisir le contact — ou le GROUPE de la famille. */
 async function openShareProjectModal(project) {
+  assertOwner(); // un aidant ne sort pas le point d'un projet (noms et montants) de l'appareil
   const profile = await getSetting('userProfile', {});
   const senderName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
   const message = projectAsText(project, { translate: t, format: formatCurrency, formatDay: formatDate, senderName, today: todayISO() });

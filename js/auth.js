@@ -215,6 +215,12 @@ export async function isBiometricConfigured() {
   return !!(await getSetting('biometricCredentialId'));
 }
 
+/** L'empreinte ouvre en « propriétaire », mais le téléphone accepte tout doigt qu'il connaît, y compris celui de l'aidant.
+    Tant qu'un code aidant existe, elle est donc mise en pause (l'enregistrement est gardé et resservira sans lui). */
+export async function isBiometricUsable() {
+  return (await isBiometricConfigured()) && !(await isHelperConfigured());
+}
+
 export async function registerBiometric() {
   const challenge = crypto.getRandomValues(new Uint8Array(32));
   const userId = crypto.getRandomValues(new Uint8Array(16));
@@ -274,6 +280,7 @@ function derToRawSignature(derBuf) {
 }
 
 export async function verifyBiometric() {
+  if (await isHelperConfigured()) throw new Error(t("L'empreinte est en pause tant qu'un code aidant est défini."));
   const credIdB64 = await getSetting('biometricCredentialId');
   const spkiB64 = await getSetting('biometricPublicKeySpki');
   if (!credIdB64 || !spkiB64) throw new Error(t('Biométrie non configurée.'));
@@ -384,7 +391,7 @@ export function initLockScreen({ onUnlock, onBackToStart = null }) {
     subtitle.textContent = t('Saisissez votre code PIN.');
     errorEl.hidden = true;
     renderDots(expectedLength);
-    const bioAvailable = (await isBiometricAvailable()) && (await isBiometricConfigured());
+    const bioAvailable = (await isBiometricAvailable()) && (await isBiometricUsable());
     biometricBtn.innerHTML = FINGERPRINT_HTML;
     biometricBtn.setAttribute('aria-label', t('Déverrouillage biométrique'));
     biometricBtn.hidden = !bioAvailable;
