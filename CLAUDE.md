@@ -91,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File geofinance/serve.ps1 -Port 8123
 
 Ou via `.claude/launch.json` (config `geofinance`, port 8123) avec les outils de preview.
 
-**Aucun test automatisé, aucun lint, aucune CI configurée** (voir dette technique).
+**Tests** : `node test/run-tests.mjs` (voir §11) ; GitHub les relance à chaque envoi. Aucun lint.
 
 ## 5. Dette technique connue (identifiée par audit, 12 août 2026)
 
@@ -4820,6 +4820,16 @@ plus concrète, l'outil le plus léger, et ça valide l'approche avant de dupliq
 Android (dont la config Tauri se réutilise en grande partie une fois la première plateforme en place).
 
 ## 11. Tests automatisés
+
+### 8 décembre 2026 — Les deux pages de tests se lancent seules
+
+`node test/run-tests.mjs` sert le dépôt sur un port libre, ouvre `ledger.test.html` et
+`features.test.html` dans un Chrome (ou Edge) sans fenêtre, liste les échecs et sort en code 1 s'il y en a.
+Aucune dépendance (Node 22+, `CHROME_PATH` pour un autre navigateur), environ une minute.
+`.github/workflows/tests.yml` l'exécute à chaque envoi et à chaque demande de fusion. Il **signale** un
+échec (croix rouge et courriel de GitHub) mais **ne bloque pas** la mise en ligne par GitHub Pages.
+Une nouvelle page de tests doit être ajoutée à `PAGES` dans `run-tests.mjs`, et finir en posant la classe
+`pass` ou `fail` sur `#summary`, avec un `<li>` par test dans `#results`.
 
 ### 14 août 2026 — Tests de non-régression pour `ledger.js`
 
