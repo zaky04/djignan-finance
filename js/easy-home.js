@@ -27,6 +27,11 @@ import {
   buildBalanceSpeech, buildSavedSpeech, buildConfirmSpeech, buildTransferSavedSpeech, buildTransferConfirmSpeech, buildMonthSpeech, isSpeakConfirmationsEnabled,
 } from './speech-out.js';
 import { loadMonthlyRecap } from './monthly-recap.js';
+import { extractReceiptDataFromImage } from './ocr.js';
+
+/** Lecteur de ticket (remplaçable dans les tests : la vraie lecture charge un moteur de plusieurs mégaoctets). */
+let readReceipt = extractReceiptDataFromImage;
+export function setReceiptReader(reader) { readReceipt = reader || extractReceiptDataFromImage; }
 import { formatCurrency, formatDate, escapeHtml, openModal, confirmDialog, showToast, intlLocale, todayISO, localISODate, compressImageBlob, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { notifyDataChanged } from './state.js';
 import { t, getLanguage } from './i18n.js';
@@ -838,6 +843,8 @@ export async function openEasyEntry(type) {
       <p class="easy-question">${t('Combien ?')}</p>
       <div class="easy-amount" aria-live="polite"><span id="easy-amount-num"></span></div>
       <div class="easy-amount-words" id="easy-amount-words"></div>
+      ${type === 'expense' ? `<button type="button" class="btn btn-ghost easy-btn easy-ocr" id="easy-ocr">${icon('receipt', 22)} ${escapeHtml(t('Lire le montant sur le ticket'))}</button>
+      <input type="file" id="easy-ocr-input" accept="image/*" capture="environment" hidden>` : ''}
       <div class="easy-quick" aria-label="${escapeHtml(t('Billets et pièces'))}">
         ${quickAmounts(currency()).map((n) => `<button type="button" class="easy-quick-btn" data-add="${n}" aria-label="${escapeHtml(t('Ajouter {amount}', { amount: spokenAmount(n, currency()) }))}">+ ${escapeHtml(n.toLocaleString(intlLocale()))}</button>`).join('')}
       </div>
@@ -870,6 +877,40 @@ export async function openEasyEntry(type) {
     }));
     body.querySelector('#easy-clear').addEventListener('click', () => { state.amount = keypadPress(state.amount, 'clear'); refresh(); });
     sayBtn?.addEventListener('click', () => { primeSpeech(); speak(spokenAmount(Number(state.amount) || 0, currency())); });
+    // « Lire le montant sur le ticket » : photo → lecture locale (ocr.js) → le montant est PROPOSÉ dans le pavé (rien n'est enregistré sans « Suivant » puis « Oui ») ;
+    // la photo est gardée comme justificatif. Une lecture lente ne doit pas écraser un écran qu'on a quitté.
+    const ocrBtn = body.querySelector('#easy-ocr');
+    const ocrInput = body.querySelector('#easy-ocr-input');
+    ocrBtn?.addEventListener('click', () => ocrInput.click());
+    ocrInput?.addEventListener('change', async () => {
+      const file = ocrInput.files[0];
+      ocrInput.value = '';
+      if (!file) return;
+      if (!file.type.startsWith('image/')) { showToast(t("Ce fichier n'est pas une photo.")); return; }
+      if (file.size > MAX_PHOTO_BYTES) { showToast(t('Cette photo est trop lourde (15 Mo au plus).')); return; }
+      const label = ocrBtn.innerHTML;
+      ocrBtn.disabled = true;
+      ocrBtn.textContent = t('Analyse en cours…');
+      const typedBefore = state.amount;
+      let amount = null;
+      try {
+        const compressed = await compressImageBlob(file);
+        if (closed) return;
+        setPhoto(compressed);
+        ({ amount } = await readReceipt(compressed, { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(currency()) }));
+      } catch (err) {
+        console.warn('[OCR]', err);
+      }
+      if (closed || !body.isConnected) return;
+      ocrBtn.disabled = false;
+      ocrBtn.innerHTML = label;
+      if (amount > 0 && state.amount !== typedBefore) return; // on a tapé un montant pendant la lecture : c'est lui qu'on garde
+      if (amount > 0) {
+        state.amount = String(Math.round(amount * 100) / 100);
+        refresh();
+        showToast(t('Montant lu sur le ticket : vérifiez-le.'));
+      } else showToast(t("Je n'ai pas pu lire le montant : tapez-le."));
+    });
     nextBtn.addEventListener('click', () => { state.splitRows = []; go(isTransfer ? 'confirm' : 'category'); }); // un déplacement n'a pas de catégorie ; un autre montant efface une division commencée
     refresh();
   }

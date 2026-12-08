@@ -31,8 +31,10 @@ function ensureTesseractScript() {
 
 /** Repère le montant le plus probable dans un texte OCR de reçu : priorité aux
     nombres proches d'un mot-clé ("total", "montant"…), sinon le plus grand
-    trouvé (le total est en général la plus grosse ligne d'un ticket). */
-function parseAmountFromText(text) {
+    trouvé (le total est en général la plus grosse ligne d'un ticket).
+    `zeroDecimal` : devise sans sous-unité (F CFA…) où un montant s'écrit sans décimales (« 12 500 », « 12.500 », « 5000 »). */
+export function parseAmountFromText(text, { zeroDecimal = false } = {}) {
+  if (zeroDecimal) return parseWholeAmountFromText(text);
   const numberPattern = /(\d[\d ]{0,7}\d|\d)[.,](\d{2})(?!\d)/g;
   const candidates = [];
   let match;
@@ -46,6 +48,29 @@ function parseAmountFromText(text) {
   if (!candidates.length) return null;
   const pool = candidates.some((c) => c.isTotalContext) ? candidates.filter((c) => c.isTotalContext) : candidates;
   return pool.reduce((max, c) => (c.value > max.value ? c : max), pool[0]).value;
+}
+
+/** Montant entier d'un ticket sans décimales : « 12 500 », « 12.500 », « 12,500 » (milliers) ou « 5000 ». Écarte ce qui touche une date, une heure, un numéro
+    de téléphone ou un pourcentage (voisin de / - : %). Choix, du plus sûr au moins sûr : près d'un mot « total / montant / payer… » ; suivi de la monnaie
+    (F, FCFA, CFA, XOF, XAF) ; écrit avec un séparateur de milliers ; sinon rien (un numéro de ticket nu ne doit jamais passer pour un montant). */
+function parseWholeAmountFromText(text) {
+  const pattern = /(?<![\d.,\/:\-])(\d{1,3}(?:[ .,  ]\d{3})+|\d{2,7})(?![\d\/:%\-]|[.,]\d)/g;
+  const candidates = [];
+  let match;
+  while ((match = pattern.exec(text))) {
+    const value = Number(match[1].replace(/[^\d]/g, ''));
+    if (!(value > 0 && value < 10000000)) continue;
+    const before = text.slice(Math.max(0, match.index - 22), match.index).split('\n').pop().toLowerCase();
+    const after = text.slice(match.index + match[1].length, match.index + match[1].length + 7);
+    candidates.push({
+      value,
+      total: /total|montant|payer|somme|net|d[uû]\b/.test(before),
+      currency: /^\s*(f\s?cfa|cfa|xof|xaf|f)\b/i.test(after),
+      grouped: /[ .,  ]/.test(match[1]),
+    });
+  }
+  const pool = [candidates.filter((c) => c.total), candidates.filter((c) => c.currency), candidates.filter((c) => c.grouped)].find((list) => list.length);
+  return pool ? Math.max(...pool.map((c) => c.value)) : null;
 }
 
 /** Repère le nom du commerçant : en général la toute première ligne exploitable d'un ticket
@@ -91,7 +116,7 @@ function parseDateFromText(text) {
 /** Extrait les infos probables d'une photo de justificatif (montant, commerçant, date) pour
     préremplir la saisie — chaque champ est null si rien de fiable n'est détecté, l'utilisateur
     reste toujours libre de corriger avant d'enregistrer. */
-export async function extractReceiptDataFromImage(blob) {
+export async function extractReceiptDataFromImage(blob, { zeroDecimal = false } = {}) {
   await ensureTesseractScript();
   // Résolus en URL absolues nous-mêmes : dans certaines versions bundlées de
   // Tesseract.js, la résolution interne des chemins relatifs ne s'applique
@@ -114,7 +139,7 @@ export async function extractReceiptDataFromImage(blob) {
   try {
     const { data: { text } } = await worker.recognize(blob);
     return {
-      amount: parseAmountFromText(text),
+      amount: parseAmountFromText(text, { zeroDecimal }),
       merchant: parseMerchantFromText(text),
       date: parseDateFromText(text),
     };

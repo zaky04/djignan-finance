@@ -731,6 +731,50 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     eq('division (fonction) : annuler retire les deux lignes', (await splitTx()).length, 0);
     for (const x of await dbGetAll(STORES.TRANSACTIONS)) if (x.amount === 18 && x.categoryId === 'c-e1') await dbm3.dbDelete(STORES.TRANSACTIONS, x.id);
   }
+  // Lire le montant sur le ticket : la lecture d'un montant (F CFA sans décimales) et le bouton du pavé (lecteur remplacé : le vrai moteur pèse plusieurs Mo)
+  {
+    const { parseAmountFromText } = await import('../js/ocr.js');
+    const z = (txt) => parseAmountFromText(txt, { zeroDecimal: true });
+    eq('ticket (F CFA) : le total est lu, avec espace, point ou virgule de milliers, ou sans séparateur', [
+      z('MARCHE KONE\nRiz 2 500\nHuile 1 750\nTOTAL 12 500 F CFA'), z('Total: 12.500'), z('NET A PAYER 8,000'), z('Montant à payer 5000'),
+    ], [12500, 12500, 8000, 5000]);
+    eq('ticket (F CFA) : sans « total », la monnaie ou les milliers désignent le montant ; ni date, heure, ni numéro ne passent pour un montant', [
+      z('Reçu N° 458921\nDate 12/05/2026 14:35\n3 000 FCFA'), z('Riz 2 500\nPain 500'), z('Tél 70 12 34 56\nTicket 55021'), z('Remise 10%'), z(''),
+    ], [3000, 2500, null, null, null]);
+    eq('ticket (devise à décimales) : inchangé (deux décimales exigées)', [parseAmountFromText('TOTAL 12,50'), parseAmountFromText('Total 12 500')], [12.5, null]);
+    const { setReceiptReader } = await import('../js/easy-home.js');
+    const settle = (ms = 600) => new Promise((r) => setTimeout(r, ms));
+    const pickTicket = async () => { const input = modalRoot.querySelector('#easy-ocr-input'); const dt = new DataTransfer(); dt.items.add(fakePhoto()); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); await settle(); };
+    let askedZeroDecimal = null;
+    setReceiptReader(async (blob, options) => { askedZeroDecimal = options.zeroDecimal; return { amount: 12500 }; });
+    await openEasyEntry('expense');
+    ok('ticket : le pavé du montant propose « Lire le montant sur le ticket » pour une dépense', !!modalRoot.querySelector('#easy-ocr'));
+    await pickTicket();
+    ok('ticket : le montant lu est proposé dans le pavé (F CFA : sans décimales demandées), « Suivant » actif, rien d\'enregistré', /12\D*500/.test(modalRoot.querySelector('#easy-amount-num').textContent) && !modalRoot.querySelector('#easy-next').disabled && askedZeroDecimal === true && !(await dbGetAll(STORES.TRANSACTIONS)).some((x) => x.amount === 12500));
+    press('#easy-next'); press('[data-cat="c-e1"]');
+    ok('ticket : la photo est gardée comme justificatif à l\'écran « C\'est bon ? »', !modalRoot.querySelector('#easy-photo-box').hidden);
+    modalRoot.innerHTML = '';
+    toastBox.textContent = '';
+    setReceiptReader(async () => ({ amount: null }));
+    await openEasyEntry('expense'); press('[data-key="7"]'); await pickTicket();
+    ok('ticket : lecture impossible → message, le montant tapé reste', toastBox.textContent.includes("Je n'ai pas pu lire") && /7/.test(modalRoot.querySelector('#easy-amount-num').textContent) && !modalRoot.querySelector('#easy-ocr').disabled);
+    modalRoot.innerHTML = '';
+    setReceiptReader(async () => { await settle(300); return { amount: 999 }; });
+    await openEasyEntry('expense');
+    const input = modalRoot.querySelector('#easy-ocr-input'); const dt = new DataTransfer(); dt.items.add(fakePhoto()); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle(100); press('[data-key="4"]'); await settle(700);
+    ok('ticket : un montant tapé pendant la lecture n\'est pas écrasé', /^\D*4\D*$/.test(modalRoot.querySelector('#easy-amount-num').textContent.replace(/F\s?CFA/g, '')));
+    modalRoot.innerHTML = '';
+    setReceiptReader(async () => { throw new Error('moteur absent'); });
+    toastBox.textContent = '';
+    await openEasyEntry('expense'); await pickTicket();
+    ok('ticket : un moteur indisponible donne le même message, sans planter', toastBox.textContent.includes("Je n'ai pas pu lire") && !modalRoot.querySelector('#easy-ocr').disabled);
+    modalRoot.innerHTML = '';
+    setReceiptReader(null);
+    await openEasyEntry('income');
+    ok('ticket : pas de bouton pour une recette', !modalRoot.querySelector('#easy-ocr'));
+    modalRoot.innerHTML = '';
+  }
   // Revue de code : alerte « plus que d'habitude » absente pour une dépense exceptionnelle ; choix gardé en revenant sur la même catégorie ; texte d'étiquette gardé
   {
     const dbm2 = await import('../js/db.js');

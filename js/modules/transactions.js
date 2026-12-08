@@ -141,7 +141,9 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     receiptScanBtn.textContent = tr('Analyse en cours…');
     receiptScanBtn.disabled = true;
     try {
-      const { amount, merchant, date } = await extractReceiptDataFromImage(source);
+      // La devise du portefeuille choisi dit comment lire un montant (F CFA : sans décimales).
+      const scanCurrency = allWallets.find((w) => w.id === walletSelect.value)?.currency;
+      const { amount, merchant, date } = await extractReceiptDataFromImage(source, { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(scanCurrency) });
       if (amount != null && !splitMode) {
         form.elements.amount.value = amount.toFixed(2);
         showToast(tr("Montant détecté : {amount} — vérifiez avant d'enregistrer.", { amount: amount.toFixed(2) }));
