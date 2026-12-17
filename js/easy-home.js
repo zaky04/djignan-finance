@@ -171,6 +171,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
   const cat = categories.find((c) => c.id === tx.categoryId) || null;
   const cur = wallet?.currency || 'EUR';
   const isTransfer = tx.type === 'transfer';
+  const crossTransfer = isTransfer && tx.targetAmount > 0; // virement entre deux devises (saisi dans « Saisie express ») : se corrige là-bas
   const look = isTransfer ? { icon: 'swap', color: 'var(--accent)' } : categoryLook(cat);
   const kind = isTransfer ? t('Déplacé') : tx.type === 'income' ? t('Reçu') : t('Dépensé');
   const linked = isLinkedTransaction(tx);
@@ -186,7 +187,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       <div class="easy-summary-words">${escapeHtml(spokenAmount(tx.amount, cur))}</div>
       ${isTransfer
         ? `<div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('De {name}', { name: wallet?.name || '—' }))}</div>
-      <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('Vers {name}', { name: target?.name || '—' }))}</div>`
+      <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('Vers {name}', { name: target?.name || '—' }))}${tx.targetAmount > 0 && target && target.currency !== cur ? escapeHtml(' · ' + t('Reçu : {amount}', { amount: formatCurrency(tx.targetAmount, target.currency) })) : ''}</div>`
         : `<div class="easy-summary-line"><span style="color:${look.color};">${icon(look.icon, 22)}</span> ${escapeHtml(cat ? cat.name : t('Sans catégorie'))}</div>
       <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(wallet?.name || '—')}</div>`}
       <div class="easy-summary-line">${icon('history', 22)} ${escapeHtml(formatDate(tx.date))}</div>
@@ -195,11 +196,12 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       ${visibleTags.length ? `<div class="easy-summary-line">${icon('tag', 22)} ${escapeHtml(visibleTags.join(' · '))}</div>` : ''}
     </div>
     ${linked ? `<p class="easy-hint">${escapeHtml(t("Cette opération est liée à un prêt, un investissement, une tontine ou une dépense partagée : pour la supprimer, supprimez l'élément d'origine."))}</p>` : ''}
+    ${crossTransfer ? `<p class="easy-hint">${escapeHtml(t('Ce déplacement change de devise : pour corriger les montants ou les portefeuilles, ouvrez-le depuis le menu Transactions.'))}</p>` : ''}
     <div class="easy-actions easy-actions-stack">
-      ${linked ? '' : `<button type="button" class="btn btn-primary easy-btn" id="easy-tx-fix">${icon('edit', 24)} ${escapeHtml(t('Corriger le montant'))}</button>`}
+      ${linked || crossTransfer ? '' : `<button type="button" class="btn btn-primary easy-btn" id="easy-tx-fix">${icon('edit', 24)} ${escapeHtml(t('Corriger le montant'))}</button>`}
       ${linked || isTransfer ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-cat">${icon('tag', 24)} ${escapeHtml(t('Corriger la catégorie'))}</button>`}
       ${linked || isTransfer || walletFixChoices(tx, wallets).length < 2 ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-wallet">${icon('wallet', 24)} ${escapeHtml(t('Corriger le portefeuille'))}</button>`}
-      ${linked || !isTransfer || transferFixChoices(tx, wallets).length < 2 ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-wallets">${icon('swap', 24)} ${escapeHtml(t('Corriger les portefeuilles'))}</button>`}
+      ${linked || crossTransfer || !isTransfer || transferFixChoices(tx, wallets).length < 2 ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-wallets">${icon('swap', 24)} ${escapeHtml(t('Corriger les portefeuilles'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-day">${icon('history', 24)} ${escapeHtml(t('Corriger le jour'))}</button>`}
       ${linked ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-note">${icon('edit', 24)} ${escapeHtml(tx.note ? t('Corriger la note') : t('Ajouter une note'))}</button>`}
       ${linked || isTransfer ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-tags">${icon('tag', 24)} ${escapeHtml(visibleTags.length ? t('Corriger les étiquettes') : t('Ajouter une étiquette'))}</button>`}

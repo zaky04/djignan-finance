@@ -390,6 +390,40 @@ eq('provision : rien à réunir -> 0', monthlyContribution(0, 6, 0), 0);
   eq('doublon : virement identique -> trouvé', findSimilarTransaction({ type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }, [{ id: 'b', type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }])?.id, 'b');
   eq('doublon : flottant 0,1+0,2 vs 0,3 -> trouvé', findSimilarTransaction({ ...same, amount: 0.1 + 0.2 }, [{ ...base, amount: 0.3 }])?.id, 'a');
 }
+// ---------- Virement entre deux devises ----------
+{
+  const { transferReceivedAmount, transferReceivedLabel, describeExchangeRate, walletBalancesAsOf } = await import('../js/ledger.js');
+  eq('virement : sans montant reçu -> le même montant', transferReceivedAmount({ amount: 100 }), 100);
+  eq('virement : montant reçu valide -> celui-ci', transferReceivedAmount({ amount: 100, targetAmount: 65600 }), 65600);
+  eq('virement : montant reçu à 0 ou absurde -> le montant envoyé', [transferReceivedAmount({ amount: 100, targetAmount: 0 }), transferReceivedAmount({ amount: 100, targetAmount: 'x' }), transferReceivedAmount({ amount: 100, targetAmount: -5 })], [100, 100, 100]);
+  const wallets = [{ id: 'eur', initialBalance: 1000, currency: 'EUR' }, { id: 'xof', initialBalance: 0, currency: 'XOF' }, { id: 'eur2', initialBalance: 0, currency: 'EUR' }];
+  const txs = [
+    { type: 'transfer', walletId: 'eur', targetWalletId: 'xof', amount: 100, targetAmount: 65000, date: '2026-12-01' },
+    { type: 'transfer', walletId: 'eur', targetWalletId: 'eur2', amount: 50, date: '2026-12-02' },
+  ];
+  const bal = walletBalancesAsOf(wallets, txs);
+  eq('virement EUR -> XOF : la source perd 100, la cible reçoit 65 000 (pas 100)', [bal.get('eur'), bal.get('xof')], [850, 65000]);
+  eq('virement même devise : inchangé (50 des deux côtés)', bal.get('eur2'), 50);
+  eq('virement : avant la date, rien ne bouge', walletBalancesAsOf(wallets, txs, '2026-11-30').get('xof'), 0);
+  eq('libellé « reçu » : virement entre devises', transferReceivedLabel({ type: 'transfer', targetAmount: 65000, targetWallet: { currency: 'XOF' } }).startsWith('Reçu : '), true);
+  eq('libellé « reçu » : vide sans montant reçu ou hors virement', [transferReceivedLabel({ type: 'transfer', targetWallet: { currency: 'XOF' } }), transferReceivedLabel({ type: 'expense', targetAmount: 5, targetWallet: { currency: 'XOF' } })], ['', '']);
+  eq('taux : 100 EUR -> 65 600 XOF = « 1 EUR = 656 XOF »', describeExchangeRate(100, 'EUR', 65600, 'XOF'), 'Taux obtenu : 1 EUR = 656 XOF');
+  eq('taux : sens inverse, l\'unité reste la devise la plus forte', describeExchangeRate(65600, 'XOF', 100, 'EUR'), 'Taux obtenu : 1 EUR = 656 XOF');
+}
+{
+  // Import CSV : un virement entre deux devises est accepté AVEC son montant reçu, refusé sans lui.
+  const { importDjignanCsvRows } = await import('../js/backup.js');
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'csv-eur', name: 'Banque EUR', type: 'bank', currency: 'EUR', initialBalance: 0, archived: false });
+  await dbAdd(STORES.WALLETS, { id: 'csv-xof', name: 'Mobile XOF', type: 'mobile_money', currency: 'XOF', initialBalance: 0, archived: false });
+  const res = await importDjignanCsvRows([
+    ['2026-12-01', 'transfer', 'Banque EUR', 'Mobile XOF', '', '100', 'EUR', 'avec reçu', 'Non', '65600'],
+    ['2026-12-02', 'transfer', 'Banque EUR', 'Mobile XOF', '', '100', 'EUR', 'sans reçu', 'Non', ''],
+  ]);
+  const saved = await dbGetAll(STORES.TRANSACTIONS);
+  eq('import CSV : virement entre devises avec montant reçu importé, sans montant reçu refusé', [res.imported, saved.length, saved[0]?.targetAmount], [1, 1, 65600]);
+  await wipeAllData();
+}
 eq('événement : mai depuis octobre = mai de l\'année suivante', nextEventMonthKey(5, '2026-10'), '2027-05');
 eq('événement : décembre depuis octobre = cette année', nextEventMonthKey(12, '2026-10'), '2026-12');
 eq('événement : le mois courant compte (ce mois-ci)', nextEventMonthKey(10, '2026-10'), '2026-10');

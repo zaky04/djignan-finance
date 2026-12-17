@@ -9,7 +9,7 @@ import { STORES, dbGet, dbGetAll, dbAdd, dbPut, dbDelete, dbWriteBatch, logAudit
 import { openSmsImportModal, initSmsImport } from './sms-import.js';
 import { isVoiceSupported, listenOnce, parseSpokenEntry } from '../voice-input.js';
 import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions, findSimilarSavedTransaction } from '../quick-templates.js';
-import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT } from '../ledger.js';
+import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT, transferReceivedAmount, transferReceivedLabel, describeExchangeRate } from '../ledger.js';
 import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
 import { extractReceiptDataFromImage } from '../ocr.js';
@@ -91,6 +91,10 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
   const titleEl = backdrop.querySelector('#qa-title');
   const walletSelect = form.elements.walletId;
   const targetWalletSelect = form.elements.targetWalletId;
+  const targetAmountRow = backdrop.querySelector('[data-field="targetAmountRow"]');
+  const targetAmountInput = form.elements.targetAmount;
+  const targetCurrencyEl = backdrop.querySelector('#qa-target-currency');
+  const rateHintEl = backdrop.querySelector('#qa-rate-hint');
   const categorySelect = form.elements.categoryId;
   const lockedLink = editTransaction ? transactionLinkKind(editTransaction) : null;
   const receiptInput = form.elements.receipt;
@@ -227,21 +231,51 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     refreshTargetWalletOptions();
   }
 
-  // Un "transfert" applique le même montant brut aux deux portefeuilles (voir ledger.js,
-  // walletBalancesAsOf : -amt sur la source, +amt sur la cible, sans conversion). Autoriser un
-  // portefeuille cible dans une AUTRE devise créerait donc silencieusement de l'argent (100 EUR
-  // devenant 100 USD) — une dérive invisible qui ne se découvre qu'au rapprochement. On restreint
-  // la liste des cibles à la devise du portefeuille source ; un déplacement entre devises
-  // différentes doit être saisi comme deux transactions (dépense + recette) avec le vrai montant
-  // converti de chaque côté.
+  // Un virement applique le même montant aux deux portefeuilles… sauf entre deux devises : appliquer
+  // « 100 EUR » à un portefeuille en dollars créerait de l'argent (voir ledger.js, transferReceivedAmount).
+  // Quand les deux portefeuilles n'ont pas la même devise, le formulaire demande donc le montant
+  // réellement REÇU (`targetAmount`, dans la devise de la cible) en plus du montant envoyé.
   function refreshTargetWalletOptions() {
     const source = allWallets.find((w) => w.id === walletSelect.value);
     const prevTarget = targetWalletSelect.value;
-    const eligible = source ? allWallets.filter((w) => w.id !== source.id && w.currency === source.currency) : allWallets;
+    const eligible = source ? allWallets.filter((w) => w.id !== source.id) : allWallets;
     targetWalletSelect.innerHTML = eligible.map((w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency)})</option>`).join('')
-      || `<option value="">${tr('Aucun autre portefeuille dans cette devise')}</option>`;
+      || `<option value="">${tr('Aucun autre portefeuille')}</option>`;
     if (eligible.some((w) => w.id === prevTarget)) targetWalletSelect.value = prevTarget;
+    refreshTargetAmountRow();
   }
+  /** Les deux portefeuilles d'un virement sont-ils dans des devises différentes ? Renvoie la devise de la cible, sinon `null`. */
+  function crossCurrencyTarget() {
+    if (currentType !== 'transfer') return null;
+    const source = allWallets.find((w) => w.id === walletSelect.value);
+    const target = allWallets.find((w) => w.id === targetWalletSelect.value);
+    return source && target && source.currency !== target.currency ? target : null;
+  }
+  function refreshTargetAmountRow() {
+    const target = crossCurrencyTarget();
+    targetAmountRow.hidden = !target;
+    targetAmountInput.required = !!target && !lockedLink;
+    if (!target) { targetAmountInput.value = ''; rateHintEl.textContent = ''; return; }
+    targetCurrencyEl.textContent = target.currency;
+    targetAmountInput.placeholder = ZERO_DECIMAL_CURRENCIES.has(target.currency) ? '0' : '0.00';
+    refreshRateHint();
+  }
+  /** Taux réellement obtenu, déduit des deux montants saisis (« 1 EUR = 656 XOF »), pour que l'erreur de frappe saute aux yeux. */
+  function refreshRateHint() {
+    const target = crossCurrencyTarget();
+    if (!target) return;
+    const source = allWallets.find((w) => w.id === walletSelect.value);
+    const sent = parseFloat(form.elements.amount.value);
+    const received = parseFloat(targetAmountInput.value);
+    if (!(sent > 0 && received > 0)) {
+      rateHintEl.textContent = tr('Saisissez ce que le portefeuille de destination a réellement reçu (frais et taux du jour compris).');
+      return;
+    }
+    rateHintEl.textContent = describeExchangeRate(sent, source.currency, received, target.currency);
+  }
+  targetWalletSelect.addEventListener('change', refreshTargetAmountRow);
+  form.elements.amount.addEventListener('input', refreshRateHint);
+  targetAmountInput.addEventListener('input', refreshRateHint);
   /** Le montant est le champ principal : devise du portefeuille affichée à côté, « 0 » pour les devises sans centimes. */
   const amountCurrencyEl = form.querySelector('#qa-amount-currency');
   function refreshAmountHint() {
@@ -304,6 +338,7 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     categoryRow.hidden = type === 'transfer' || splitMode;
     splitToggleRow.hidden = type === 'transfer';
     targetWalletSelect.required = type === 'transfer';
+    refreshTargetAmountRow();
     categorySelect.required = type !== 'transfer' && !splitMode && categoryRequired();
     refreshExceptionalRow();
     titleEl.textContent = editTransaction ? tr('Modifier la transaction') : (type === 'transfer' ? tr('Transfert entre portefeuilles') : tr('Saisie express'));
@@ -483,6 +518,8 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
           if (w) targetWalletSelect.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency)})</option>`);
         }
         targetWalletSelect.value = editTransaction.targetWalletId;
+        refreshTargetAmountRow();
+        if (!targetAmountRow.hidden && editTransaction.targetAmount > 0) { targetAmountInput.value = editTransaction.targetAmount; refreshRateHint(); }
       }
       else categorySelect.value = editTransaction.categoryId || '';
       // Choix explicite déjà enregistré → on le montre tel quel ; sinon la transaction suit sa catégorie.
@@ -523,6 +560,11 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
 
     if (!walletId) { showToast(tr('Créez au moins un portefeuille avant de saisir une transaction.')); return; }
     if (type === 'transfer' && walletId === targetWalletId) { showToast(tr('Choisissez deux portefeuilles différents.')); return; }
+    // Virement entre deux devises : le montant reçu est obligatoire (sinon l'argent serait créé ou perdu). Verrouillé (lien vers un
+    // objectif d'épargne, etc.) : on garde ce qui est enregistré.
+    const crossTarget = lockedLink ? null : crossCurrencyTarget();
+    const receivedAmount = crossTarget ? safeNumber(parseFloat(targetAmountInput.value)) : 0;
+    if (crossTarget && !(receivedAmount > 0)) { showToast(tr('Saisissez le montant reçu (supérieur à 0).')); return; }
 
     // Une nouvelle photo est réduite avant stockage (voir compressImageBlob) ; un justificatif déjà
     // enregistré (édition sans nouvelle photo) est conservé tel quel.
@@ -590,6 +632,11 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     // un à l'ouverture) ET qu'il diffère du défaut de la catégorie. Sinon la transaction suit sa catégorie — jamais un
     // `false` déduit d'une case restée décochée, qui annulait silencieusement une catégorie exceptionnelle.
     // delete (pas `= undefined`) : le record remplace l'ancien et reprend ses champs, y compris un ancien choix.
+    // `targetAmount` n'existe que pour un virement entre deux devises : delete (le record reprend les champs de l'ancien) quand ce n'est plus le cas.
+    if (!lockedLink) {
+      if (crossTarget) record.targetAmount = receivedAmount;
+      else delete record.targetAmount;
+    }
     if (!lockedLink) {
       if (type === 'expense' && exceptionalTouchedByUser && exceptionalBox.checked !== categoryIsExceptional(record.categoryId)) record.exceptional = exceptionalBox.checked;
       else delete record.exceptional;
@@ -647,13 +694,15 @@ async function reconciledBalanceAsOf(walletId, cutoffDate) {
       if (t.type === 'income') balance += amt;
       else if (t.type === 'expense' || t.type === 'transfer') balance -= amt;
     }
-    if (t.type === 'transfer' && t.targetWalletId === walletId) balance += amt;
+    if (t.type === 'transfer' && t.targetWalletId === walletId) balance += transferReceivedAmount(t);
   }
   return balance;
 }
 
-function reconTxRowHtml(t, currency) {
+function reconTxRowHtml(t, currency, walletId) {
   const isTransfer = t.type === 'transfer';
+  // Virement REÇU par ce portefeuille : le montant qu'il a reçu (autre devise possible), pas celui qui est parti de l'autre côté.
+  const shownAmount = isTransfer && t.targetWalletId === walletId ? transferReceivedAmount(t) : t.amount;
   const title = isTransfer ? `${t.wallet?.name || '—'} → ${t.targetWallet?.name || '—'}` : (t.category?.name || tr('Sans catégorie'));
   const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
   const cls = t.type === 'income' ? 'pos' : t.type === 'expense' ? 'neg' : '';
@@ -663,7 +712,7 @@ function reconTxRowHtml(t, currency) {
         <div class="tx-title">${escapeHtml(title)}</div>
         <div class="tx-sub">${formatDate(t.date)}${t.note ? ' · ' + escapeHtml(t.note) : ''}</div>
       </div>
-      <div class="tx-amount amount ${cls}">${sign}${formatCurrency(t.amount, currency)}</div>
+      <div class="tx-amount amount ${cls}">${sign}${formatCurrency(shownAmount, currency)}</div>
       <button type="button" class="btn btn-ghost" data-recon-tx="${escapeHtml(t.id)}" style="padding:4px 10px;font-size:13px;">${tr('Pointer')}</button>
     </div>`;
 }
@@ -714,7 +763,7 @@ function openReconciliationModal() {
         ? `<p class="empty-state" style="padding:8px 0;">${svgIcon('check', 16)} ${tr('Rapprochement exact, aucun écart.')}</p>`
         : unreconciled.length
           ? `<p class="fs-13 c-muted mb-8">${tr('{count} transaction(s) non pointée(s) jusqu\'à cette date — pointez celles qui apparaissent sur le relevé pour résorber l\'écart :', { count: unreconciled.length })}</p>
-             <div id="recon-tx-list">${unreconciled.map((t) => reconTxRowHtml(t, wallet.currency)).join('')}</div>`
+             <div id="recon-tx-list">${unreconciled.map((t) => reconTxRowHtml(t, wallet.currency, wallet.id)).join('')}</div>`
           : `<p class="empty-state" style="padding:8px 0;">${tr("Aucune transaction non pointée sur cette période — l'écart provient peut-être d'une transaction manquante ou d'une date de relevé incorrecte.")}</p>`
       }`;
 
@@ -763,7 +812,8 @@ function txIconHtml(t) {
 function txRowHtml(t) {
   const isTransfer = t.type === 'transfer';
   const title = isTransfer ? `${t.wallet?.name || '—'} → ${t.targetWallet?.name || '—'}` : (t.category?.name || tr('Sans catégorie'));
-  const sub = `${escapeHtml(t.wallet?.name || '')} · ${formatDate(t.date)}${t.note ? ' · ' + escapeHtml(t.note) : ''}${t.splitGroupId ? ' · ' + tr('Scindée') : ''}`;
+  const received = transferReceivedLabel(t);
+  const sub = `${escapeHtml(t.wallet?.name || '')} · ${formatDate(t.date)}${received ? ' · ' + escapeHtml(received) : ''}${t.note ? ' · ' + escapeHtml(t.note) : ''}${t.splitGroupId ? ' · ' + tr('Scindée') : ''}`;
   const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
   const cls = t.type === 'income' ? 'pos' : t.type === 'expense' ? 'neg' : '';
   const currency = t.wallet?.currency || 'EUR';

@@ -4,7 +4,7 @@
 
 import { STORES, dbGetAll, dbPut, dbAdd, dbDelete, dbGetAllByIndex, logAudit, getSetting, setSetting } from '../db.js';
 import { openSafeToSpendDetail } from './safe-to-spend-detail.js';
-import { getAllWalletBalances, computeNetWorth, computeNetWorthHistory, computeNetWorthComposition, computeBudgetVsActual, computeSafeToSpend, computeEndOfMonthForecast, getEnrichedTransactions, computeSavingsAllocations, walletUsage, isDailyWallet, withdrawalLockedUntil } from '../ledger.js';
+import { getAllWalletBalances, computeNetWorth, computeNetWorthHistory, computeNetWorthComposition, computeBudgetVsActual, computeSafeToSpend, computeEndOfMonthForecast, getEnrichedTransactions, computeSavingsAllocations, walletUsage, isDailyWallet, withdrawalLockedUntil, transferReceivedAmount } from '../ledger.js';
 import { uuid, formatCurrency, formatDate, escapeHtml, todayISO, currentMonthKey, openModal, confirmDialog, showToast, currencySelectHtml, wireCurrencySelect, readCurrencyValue, safeNumber } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
 import { renderExpensesByCategoryChart } from '../charts.js';
@@ -378,7 +378,7 @@ export async function openWalletDetailModal(wallet) {
     return `
       <div class="tx-row">
         <div class="tx-main"><div class="tx-title">${escapeHtml(label)}</div><div class="tx-sub">${formatDate(tx.date)}${tx.note ? ' · ' + escapeHtml(tx.note) : ''}</div></div>
-        <div class="tx-amount amount ${isIn ? 'pos' : 'neg'}">${isIn ? '+' : '−'}${formatCurrency(tx.amount, wallet.currency)}</div>
+        <div class="tx-amount amount ${isIn ? 'pos' : 'neg'}">${isIn ? '+' : '−'}${formatCurrency(tx.type === 'transfer' && tx.targetWalletId === wallet.id ? transferReceivedAmount(tx) : tx.amount, wallet.currency)}</div>
       </div>`;
   };
 

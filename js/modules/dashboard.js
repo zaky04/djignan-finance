@@ -4,7 +4,7 @@
 
 import { formatCurrency, formatDate, formatMonthLabel, formatPercent, escapeHtml, currentMonthKey, monthKeyOffset, percentage, budgetProgressClass } from '../utils.js';
 import { openSafeToSpendDetail } from './safe-to-spend-detail.js';
-import { computeNetWorth, computeNetWorthHistory, computeNetWorthComposition, computeMonthSummary, computeExpensesByCategory, computeBudgetVsActual, computeMonthlyBudgetSummary, computeSafeToSpend, computeEndOfMonthForecast, getEnrichedTransactions, getUnconfirmedRates, getStaleRates, computeBudgetSuggestions } from '../ledger.js';
+import { computeNetWorth, computeNetWorthHistory, computeNetWorthComposition, computeMonthSummary, computeExpensesByCategory, computeBudgetVsActual, computeMonthlyBudgetSummary, computeSafeToSpend, computeEndOfMonthForecast, getEnrichedTransactions, getUnconfirmedRates, getStaleRates, computeBudgetSuggestions, transferReceivedLabel } from '../ledger.js';
 import { renderExpensesByCategoryChart, renderBudgetVsActualChart, renderMultiTrendChart } from '../charts.js';
 import { loadCashflowForecast } from '../forecast.js';
 import { loadMonthlyRecap, recapHighlights, shareRecapImage } from '../monthly-recap.js';
@@ -171,7 +171,8 @@ function txRowHtml(t) {
   const title = isTransfer
     ? `${t.wallet?.name || '—'} → ${t.targetWallet?.name || '—'}`
     : (t.category?.name || tr('Sans catégorie'));
-  const sub = `${escapeHtml(t.wallet?.name || '')} · ${formatDate(t.date)}${t.note ? ' · ' + escapeHtml(t.note) : ''}${t.splitGroupId ? ' · ' + tr('Scindée') : ''}`;
+  const received = transferReceivedLabel(t);
+  const sub = `${escapeHtml(t.wallet?.name || '')} · ${formatDate(t.date)}${received ? ' · ' + escapeHtml(received) : ''}${t.note ? ' · ' + escapeHtml(t.note) : ''}${t.splitGroupId ? ' · ' + tr('Scindée') : ''}`;
   const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
   const cls = t.type === 'income' ? 'pos' : t.type === 'expense' ? 'neg' : '';
   const currency = t.wallet?.currency || 'EUR';

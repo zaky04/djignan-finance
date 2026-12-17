@@ -15,7 +15,7 @@
 import { STORES, dbGetAll, getSetting, getDataVersion } from './db.js';
 import { advanceDate } from './recurrence.js';
 import { participantReceivablesAsOf } from './shared-loan.js';
-import { convertAmount, currentMonthKey, monthKeyOffset, localISODate, intlLocale, ZERO_DECIMAL_CURRENCIES } from './utils.js';
+import { convertAmount, formatCurrency, currentMonthKey, monthKeyOffset, localISODate, intlLocale, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { unpaidInstallments } from './loan-schedule.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
 // plusieurs fonctions — même piège documenté dans dashboard.js/transactions.js/debts.js/tools.js/
@@ -148,6 +148,29 @@ export function withdrawalLockedUntil(wallet, today = localISODate()) {
   return wallet.unlockDate && wallet.unlockDate > today ? wallet.unlockDate : null;
 }
 
+/** Montant que reçoit le portefeuille CIBLE d'un virement. Virement entre deux devises : `targetAmount` (le montant réellement reçu,
+    dans la devise de la cible). Sinon (même devise, ou virement d'avant cette option) : le même montant que celui qui est parti. Pure. */
+export function transferReceivedAmount(t) {
+  const received = Number(t?.targetAmount);
+  return received > 0 && Number.isFinite(received) ? received : (Number(t?.amount) || 0);
+}
+
+/** « Reçu : 1 500 € » pour une ligne de virement entre deux devises (`t.targetWallet` = portefeuille cible enrichi) ; chaîne vide sinon. */
+export function transferReceivedLabel(t) {
+  if (t?.type !== 'transfer' || !(Number(t.targetAmount) > 0) || !t.targetWallet?.currency) return '';
+  return tr('Reçu : {amount}', { amount: formatCurrency(t.targetAmount, t.targetWallet.currency) });
+}
+
+/** Le taux réellement obtenu par un virement entre deux devises, en une phrase : « Taux obtenu : 1 EUR = 656 XOF ».
+    La devise la plus forte sert d'unité (jamais « 1 F CFA = 0,0015 € »). Pure, sauf le format des nombres qui suit la langue. */
+export function describeExchangeRate(sent, fromCurrency, received, toCurrency) {
+  const rate = received / sent;
+  const fmt = (n) => n.toLocaleString(intlLocale(), { maximumSignificantDigits: 4 });
+  return rate >= 1
+    ? tr('Taux obtenu : 1 {from} = {rate} {to}', { from: fromCurrency, rate: fmt(rate), to: toCurrency })
+    : tr('Taux obtenu : 1 {from} = {rate} {to}', { from: toCurrency, rate: fmt(1 / rate), to: fromCurrency });
+}
+
 /** Solde de chaque portefeuille (dans SA propre devise), jusqu'à une date optionnelle incluse. */
 export function walletBalancesAsOf(wallets, transactions, cutoffDate = null) {
   const balances = new Map(wallets.map((w) => [w.id, w.initialBalance || 0]));
@@ -160,7 +183,7 @@ export function walletBalancesAsOf(wallets, transactions, cutoffDate = null) {
       balances.set(t.walletId, (balances.get(t.walletId) || 0) - amt);
     } else if (t.type === 'transfer') {
       balances.set(t.walletId, (balances.get(t.walletId) || 0) - amt);
-      balances.set(t.targetWalletId, (balances.get(t.targetWalletId) || 0) + amt);
+      balances.set(t.targetWalletId, (balances.get(t.targetWalletId) || 0) + transferReceivedAmount(t));
     }
   }
   return balances;
@@ -881,7 +904,7 @@ export async function computeSavingsAllocations() {
     if (!goal) continue;
     const perWallet = alloc.get(goal.id);
     const amt = Number(t.amount) || 0;
-    if (perWallet.has(t.targetWalletId)) perWallet.set(t.targetWalletId, perWallet.get(t.targetWalletId) + amt);
+    if (perWallet.has(t.targetWalletId)) perWallet.set(t.targetWalletId, perWallet.get(t.targetWalletId) + transferReceivedAmount(t));
     else if (perWallet.has(t.walletId)) perWallet.set(t.walletId, perWallet.get(t.walletId) - amt);
   }
 

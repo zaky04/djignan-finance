@@ -14,7 +14,7 @@
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting } from './db.js';
-import { isInvestmentMovementExcluded } from './ledger.js';
+import { isInvestmentMovementExcluded, transferReceivedAmount } from './ledger.js';
 import { convertAmount, formatCurrency, formatDate, formatMonthLabel, localISODate, todayISO } from './utils.js';
 import { t as tr } from './i18n.js';
 
@@ -129,7 +129,7 @@ export function answerQuestion(question, data, { today = todayISO() } = {}) {
       const amt = Number(tx.amount) || 0;
       if (tx.type === 'income') balances.set(tx.walletId, (balances.get(tx.walletId) || 0) + amt);
       else if (tx.type === 'expense') balances.set(tx.walletId, (balances.get(tx.walletId) || 0) - amt);
-      else if (tx.type === 'transfer') { balances.set(tx.walletId, (balances.get(tx.walletId) || 0) - amt); balances.set(tx.targetWalletId, (balances.get(tx.targetWalletId) || 0) + amt); }
+      else if (tx.type === 'transfer') { balances.set(tx.walletId, (balances.get(tx.walletId) || 0) - amt); balances.set(tx.targetWalletId, (balances.get(tx.targetWalletId) || 0) + transferReceivedAmount(tx)); }
     }
     const active = wallets.filter((w) => !w.archived);
     const total = active.reduce((s, w) => s + toBase(balances.get(w.id) || 0, w.currency), 0);

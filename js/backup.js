@@ -373,6 +373,8 @@ export async function exportTransactionsCsv(monthKey = null) {
     lines.push([
       t.date, t.type, t.wallet?.name || '', t.targetWallet?.name || '',
       t.category?.name || '', t.amount, t.wallet?.currency || '', t.note || '', t.reconciled ? tr('Oui') : tr('Non'),
+      // Virement entre deux devises : le montant reçu (devise du portefeuille cible), sinon vide.
+      t.type === 'transfer' && t.targetAmount > 0 ? t.targetAmount : '',
     ].map(csvEscape).join(';'));
   }
   const suffix = monthKey || tr('historique-complet');
@@ -453,7 +455,7 @@ function parseCsvLine(line, delimiter = ';') {
 // re-import tout comme un export fait en français, donc la détection compare aux DEUX variantes
 // (FR canonique et EN traduite), jamais à une seule — même principe que RECURRING_NOTE_PREFIXES
 // (ledger.js) et DEBT_CATEGORY_NAME_VARIANTS (debts.js).
-const GEOFINANCE_CSV_HEADER_FR = ['Date', 'Type', 'Portefeuille', 'Vers portefeuille', 'Catégorie', 'Montant', 'Devise', 'Note', 'Pointée'];
+const GEOFINANCE_CSV_HEADER_FR = ['Date', 'Type', 'Portefeuille', 'Vers portefeuille', 'Catégorie', 'Montant', 'Devise', 'Note', 'Pointée', 'Montant reçu'];
 
 function detectDelimiter(headerLine) {
   let best = ';', bestCount = 0;
@@ -475,7 +477,8 @@ export async function analyzeTransactionsCsv(file) {
   const headerCells = parseCsvLine(lines[0], delimiter).map((h) => h.trim());
   const rows = lines.slice(1).map((l) => parseCsvLine(l, delimiter));
   const headerFrEn = GEOFINANCE_CSV_HEADER_FR.map((h) => [h.toLowerCase(), tr(h).toLowerCase()]);
-  const isDjignanFormat = headerCells.length === headerFrEn.length
+  // La dernière colonne (« Montant reçu », virements entre deux devises) est facultative : les exports d'avant son ajout (9 colonnes) restent reconnus.
+  const isDjignanFormat = (headerCells.length === headerFrEn.length || headerCells.length === headerFrEn.length - 1)
     && headerCells.every((h, i) => headerFrEn[i].includes(h.toLowerCase()));
   return { format: isDjignanFormat ? 'djignan' : 'generic', headerCells, rows, delimiter };
 }
@@ -534,7 +537,7 @@ export async function importDjignanCsvRows(rows) {
   const findWallet = (name) => (name ? wallets.find((x) => x.name.toLowerCase() === name.toLowerCase()) : null);
   let skipped = 0, invalid = 0;
   for (const cols of rows) {
-    const [date, type, walletName, targetWalletName, categoryName, amountStr, currency, note, reconciledStr] = cols;
+    const [date, type, walletName, targetWalletName, categoryName, amountStr, currency, note, reconciledStr, receivedStr] = cols;
     if (!['income', 'expense', 'transfer'].includes(type)) { invalid++; continue; }
     // Même exigences que la saisie normale : vraie date, montant strictement positif et raisonnable.
     const cleanDate = parseFlexibleDate(date);
@@ -546,8 +549,11 @@ export async function importDjignanCsvRows(rows) {
     const rowCurrency = (currency || '').toString().trim() ? currency.toString().trim().toUpperCase().slice(0, 3) : null;
     const knownWallet = findWallet(walletName);
     const knownTarget = type === 'transfer' ? findWallet(targetWalletName) : null;
-    if (rowCurrency && ((knownWallet && knownWallet.currency !== rowCurrency) || (knownTarget && knownTarget.currency !== rowCurrency))) { invalid++; continue; }
-    if (knownWallet && knownTarget && knownWallet.currency !== knownTarget.currency) { invalid++; continue; }
+    // Exception : un virement entre deux devises qui porte son « Montant reçu » (dernière colonne de l'export) est une vraie opération, pas de l'argent créé.
+    const receivedAmount = type === 'transfer' ? safeNumber(parseFloat(receivedStr)) : 0;
+    const hasReceived = receivedAmount > 0 && receivedAmount < MAX_IMPORTED_AMOUNT;
+    if (rowCurrency && ((knownWallet && knownWallet.currency !== rowCurrency) || (knownTarget && !hasReceived && knownTarget.currency !== rowCurrency))) { invalid++; continue; }
+    if (knownWallet && knownTarget && knownWallet.currency !== knownTarget.currency && !hasReceived) { invalid++; continue; }
     const wallet = findOrCreateWallet(walletName, currency);
     if (!wallet) { invalid++; continue; }
     const targetWallet = type === 'transfer' ? findOrCreateWallet(targetWalletName, currency) : null;
@@ -556,6 +562,7 @@ export async function importDjignanCsvRows(rows) {
     const tx = {
       id: uuid(), type, walletId: wallet.id, targetWalletId: targetWallet?.id || null,
       categoryId: category?.id || null, amount: cleanAmount, date: cleanDate,
+      ...(hasReceived && targetWallet && targetWallet.currency !== wallet.currency ? { targetAmount: receivedAmount } : {}),
       // Accepte "oui" (FR) et "yes" (EN, tr('Oui') en mode anglais) : un CSV exporté par cette app
       // dans l'une ou l'autre langue doit se réimporter correctement, voir GEOFINANCE_CSV_HEADER_FR
       // ci-dessus pour le même principe appliqué à l'en-tête.
