@@ -4450,6 +4450,23 @@ reste lourde (découpée en morceaux, voir §6 du 18 octobre) ; sur un télépho
 **Limites assumées (valables pour les deux passages du 21 novembre)** : le navigateur de test refuse d'enregistrer un service worker (installation/hors-ligne vérifiés seulement par le téléchargement de chaque fichier du précache) ; voix réelle,
 vrai téléphone, APK/EXE, vrais SMS d'opérateur et vraie connexion Google/Firebase non testés ; l'export CSV ne contient pas les étiquettes (par conception : ce n'est pas une sauvegarde complète).
 
+### 17 décembre 2026 — Module « Petit commerce » essayé puis abandonné (jamais publié)
+
+Un module de comptabilité de petit commerce (caisse, stock, crédits, bénéfice, comptes séparés) a été écrit le 16 décembre, testé, puis **retiré en entier
+à la demande de l'auteur** avant tout commit : *« limitons-nous à la gestion des finances … suivre la logique des modules existants, sinon l'appli sera trop
+complexe »*. Ne pas le reproposer ni ajouter d'outil de gestion d'entreprise (stock, ventes, facturation). Nouveaux modules : seulement de la gestion
+financière, bâtis comme les existants (`OPTIONAL_MODULES`, `STORES`, `ledger.js`). Seul reste le correctif du titre de page (`app.js`, `CACHE_VERSION` `v223`) :
+le titre revenait à « Tableau de bord » après `applyStaticTranslations()`.
+
+### 17 décembre 2026 (suite) — Rythme des objectifs d'épargne et alerte de doublon à la saisie (`v224`)
+
+Issus d'un tour des modules existants (l'auteur a choisi ces deux pistes sur cinq ; **restent proposées, non faites** : virement entre deux devises avec « montant envoyé / reçu » — le formulaire n'autorise aujourd'hui que des portefeuilles de même devise, voir le commentaire de `refreshTargetWalletOptions` —, essais sur vrai téléphone, vrais SMS Mobile Money).
+
+1. **Rythme d'un objectif daté** — `goalPace()` (pure, `provisions.js`, qui a déjà `monthlyContribution`/`monthsInclusive`) + `paceHtml()` (`savings.js`) : sur la carte, « Il faut X par mois pendant N mois » avec badge *Dans les temps* / *En retard* (rythme régulier entre la création de l'objectif et sa date cible, marge de 2 % de la cible), ou *Échéance dépassée* + reste à réunir. Rien d'affiché sans date cible, pour un objectif atteint ou archivé. Mois courant compté dans les mois restants (cohérent avec les provisions), arrondi au-dessus.
+2. **Doublon à la saisie** — `findSimilarTransaction()` / `findSimilarSavedTransaction()` (`quick-templates.js`) : même portefeuille, sens, montant (au centime), jour et catégorie (portefeuille cible pour un virement). Boîte « Possible doublon … L'enregistrer quand même ? », **jamais un blocage**. Branchée sur la saisie express (nouvelle opération seulement, pas en modification) et sur la saisie guidée de l'accueil facile (hors achat divisé). **Volontairement pas** sur les favoris du tableau de bord (un taxi deux fois par jour est normal et l'enregistrement s'annule), ni l'import SMS/CSV (qui ont déjà leur propre contrôle).
+
+Vérifié : `test/ledger.test.html` 175/175, `test/features.test.html` 779/779 (+21 : 10 rythme, 11 doublon) ; dans le navigateur, cartes d'objectif (retard / dans les temps / dépassé / sans date, mobile 375 px) et boîte de doublon réelle (annuler = rien d'écrit et formulaire conservé ; confirmer = enregistré). **Non vérifié** : le chemin de l'accueil facile dans le navigateur (même appel, mais pas rejoué à l'écran).
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :
@@ -4730,6 +4747,25 @@ connecté à cette session — à confirmer par l'auteur.
 `CACHE_VERSION` : `v88` → `v89` (mise à jour des deux ID client réels dans `firebase-config.js`).
 
 ## 10. Exécutables installables multi-plateformes
+
+### 10 décembre 2026 — Projets natifs recréés ; installateurs Windows 1.1.0 (`v222`)
+
+Les projets Capacitor et Tauri d'août n'existaient plus (créés dans un dossier temporaire). Ils sont
+désormais dans `GEOFINANCE\djignan-native` (hors dépôt, voir son `LISEZMOI.md` ; `copier-appli.mjs`
+recopie l'appli dans les deux). La coquille Rust a été réécrite : `start_oauth_loopback` renvoie
+maintenant aussi `state`, `open_external` n'accepte que `https://`. Même identifiant et même origine
+qu'en août, donc les données installées sont censées rester en place (**non vérifié** par une mise à
+jour réelle). Vérifié sur `app.exe` avec un profil jetable : appli `v222`, retour de connexion simulé
+reçu, aucune connexion sortante au démarrage. **Pas essayé** : installation, vraie connexion Google.
+**APK 1.1.0 (code 2) compilé le même jour**, à signer par l'auteur (`signer-apk.ps1`). Essayé en version
+de test sur un émulateur Android 16 : appli `v222`, les trois plugins présents, retour de connexion
+simulé reçu, ticket dessiné lu (5 500). **Défaut trouvé, présent dans l'APK d'août** : Android
+décompresse les fichiers `.gz` des ressources, donc `vendor/fra.traineddata.gz` manquait et la lecture
+des tickets ne pouvait pas fonctionner ; `copier-appli.mjs` le comprime désormais deux fois.
+**APK signé par l'auteur puis essayé en mise à jour** par-dessus l'APK d'août sur émulateur : signature
+identique, un portefeuille témoin conservé. **La première ouverture montre encore l'ancienne version**
+(le Service Worker d'août sert ses fichiers) ; il faut fermer complètement l'appli et la rouvrir.
+**Pas essayé** : vrai téléphone, vraie connexion Google, rappels, mise à jour d'un compte avec code PIN.
 
 ### 17 août 2026 — Windows : premier build réel (Tauri)
 

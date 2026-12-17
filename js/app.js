@@ -204,7 +204,8 @@ function navigateTo(view, { fromBack = false } = {}) {
     el.classList.toggle('is-active', el.dataset.viewTarget === view);
   });
   const titleEl = document.getElementById('page-title');
-  if (titleEl) titleEl.textContent = t(VIEW_TITLES[view] || '');
+  // data-i18n suit la vue : sinon applyStaticTranslations() (rappel de sauvegarde, saisie express) remettait « Tableau de bord ».
+  if (titleEl) { titleEl.dataset.i18n = VIEW_TITLES[view] || ''; titleEl.textContent = t(VIEW_TITLES[view] || ''); }
 
   VIEW_RENDERERS[view]();
   bus.emit(EVENTS.VIEW_CHANGED, view);

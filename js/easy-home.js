@@ -21,7 +21,7 @@ import {
   computeNetWorthComposition, computeEndOfMonthForecast, computeBudgetVsActual, computeSafeToSpend,
   getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds, TECHNICAL_TAGS,
 } from './ledger.js';
-import { recordTemplateNow, undoRecordedTemplate, recordSplitNow, undoRecordedSplit, pastOrTodayISO } from './quick-templates.js';
+import { recordTemplateNow, undoRecordedTemplate, recordSplitNow, undoRecordedSplit, pastOrTodayISO, findSimilarSavedTransaction } from './quick-templates.js';
 import {
   isSpeechSupported, speak, stopSpeaking, primeSpeech, spokenAmount,
   buildBalanceSpeech, buildSavedSpeech, buildConfirmSpeech, buildTransferSavedSpeech, buildTransferConfirmSpeech, buildMonthSpeech, isSpeakConfirmationsEnabled,
@@ -1176,6 +1176,17 @@ export async function openEasyEntry(type) {
       listening?.controller.stop(); // une dictée en cours ne doit pas survivre à la fenêtre
       const saveBtn = e.currentTarget; // e.currentTarget vaut null après un await : on le garde avant
       saveBtn.disabled = true; // un seul enregistrement, même en cas de double toucher
+      // Une opération identique existe déjà ce jour-là ? On prévient (double toucher, SMS déjà noté) sans jamais bloquer. Achat divisé : non contrôlé.
+      if (!isSplit && await findSimilarSavedTransaction({
+        type, walletId: state.walletId, targetWalletId: isTransfer ? state.targetId : null, categoryId: isTransfer ? null : state.categoryId,
+        amount: n, date: pastOrTodayISO(state.date),
+      })) {
+        const again = await confirmDialog(
+          t('Une opération identique existe déjà ce jour-là ({amount}). L\'enregistrer quand même ?', { amount: formatCurrency(n, currency()) }),
+          { title: t('Possible doublon'), confirmText: t('Enregistrer quand même') },
+        );
+        if (!again) { saveBtn.disabled = false; return; }
+      }
       // Achat divisé : une opération par catégorie, écrites ensemble (recordSplitNow) ; sinon l'enregistrement habituel.
       const saved = isSplit
         ? await recordSplitNow({ type, walletId: state.walletId, amount: n, note: state.note.trim(), date: state.date, receiptBlob: state.photo, tags: state.tags, auditNote: t('Saisie guidée (accueil facile)') }, state.splitRows)

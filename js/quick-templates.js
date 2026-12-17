@@ -100,6 +100,30 @@ export function pastOrTodayISO(date) {
   return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(new Date(date + 'T00:00:00').getTime()) && date <= today ? date : today;
 }
 
+/** Une opération identique existe-t-elle déjà ? Même portefeuille, même sens, même montant (au centime), même jour, même catégorie
+    (et même portefeuille cible pour un déplacement). Renvoie la première trouvée, ou `null`. Pure : sert à prévenir d'une saisie en double
+    (double toucher, SMS déjà noté à la main) AVANT d'enregistrer ; ce n'est jamais un blocage, l'utilisateur peut confirmer.
+    `ignoreId` : l'opération en cours de modification, qui ne compte pas comme son propre doublon. */
+export function findSimilarTransaction(candidate, transactions, ignoreId = null) {
+  const cents = (n) => Math.round((Number(n) || 0) * 100);
+  const wanted = cents(candidate.amount);
+  if (!(wanted > 0)) return null;
+  const isTransfer = candidate.type === 'transfer';
+  return (transactions || []).find((x) =>
+    x.id !== ignoreId
+    && x.walletId === candidate.walletId
+    && x.type === candidate.type
+    && x.date === candidate.date
+    && cents(x.amount) === wanted
+    && (isTransfer ? (x.targetWalletId || null) === (candidate.targetWalletId || null) : (x.categoryId || null) === (candidate.categoryId || null))
+  ) || null;
+}
+
+/** Même contrôle, en lisant les opérations en base (une seule lecture, au moment d'enregistrer). */
+export async function findSimilarSavedTransaction(candidate, ignoreId = null) {
+  return findSimilarTransaction(candidate, await dbGetAll(STORES.TRANSACTIONS), ignoreId);
+}
+
 /** Enregistre un favori / une saisie guidée comme transaction, en un geste. Renvoie l'enregistrement créé, ou `null` si le montant manque
     ou si un portefeuille n'existe plus. Dépense / recette : portefeuille COURANT seulement. Déplacement (`type: 'transfer'`) : deux
     portefeuilles non archivés, différents, de la MÊME devise (l'épargne est permise : « mettre de côté » est un déplacement). */

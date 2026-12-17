@@ -29,7 +29,8 @@ const { computeNetWorth, computeMonthSummary, computeTagSummary, computeNetWorth
 const { computeMobileMoneyFees, isMobileMoneyFee } = await import('../js/ledger.js');
 const { annuityPayment, buildSchedule, scheduleStatus, accruedInterest, addMonthsISO } = await import('../js/loan-schedule.js');
 const { numberToWordsFr, numberToWordsEn, amountInWords } = await import('../js/debt-acknowledgement.js');
-const { monthlyContribution, nextEventMonthKey, monthsInclusive, provisionStatus } = await import('../js/modules/provisions.js');
+const { monthlyContribution, nextEventMonthKey, monthsInclusive, provisionStatus, goalPace } = await import('../js/modules/provisions.js');
+const { findSimilarTransaction } = await import('../js/quick-templates.js');
 const { buildAnnualRecap, annualHighlights } = await import('../js/annual-recap.js');
 
 const results = [];
@@ -356,6 +357,39 @@ eq('montant en lettres (EN)', amountInWords(300000, 'XOF', 'en'), 'three hundred
 eq('provision : 600 000 sur 6 mois = 100 000 / mois', monthlyContribution(600000, 6, 0), 100000);
 eq('provision : arrondi AU-DESSUS (1 000 sur 3 mois = 334, jamais 333)', monthlyContribution(1000, 3, 0), 334);
 eq('provision : rien à réunir -> 0', monthlyContribution(0, 6, 0), 0);
+
+// ---------- Rythme d'un objectif d'épargne ----------
+{
+  const g = (o) => goalPace({ targetAmount: 1200000, targetDate: '2027-06-30', createdAt: '2026-06-30T10:00:00.000Z', saved: 0, decimals: 0, ...o }, '2026-12-17');
+  eq('objectif : sans date cible -> pas de rythme', g({ targetDate: null }), null);
+  eq('objectif : atteint -> done', g({ saved: 1200000 }).state, 'done');
+  eq('objectif : date passée et reste à réunir -> late', g({ targetDate: '2026-12-01' }).state, 'late');
+  eq('objectif : date passée et reste à réunir -> reste', g({ targetDate: '2026-12-01', saved: 200000 }).remaining, 1000000);
+  // décembre 2026 -> juin 2027 inclus = 7 mois ; 1 200 000 / 7 = 171 428,57 -> arrondi AU-DESSUS 171 429
+  eq('objectif : mensualité = reste / mois restants, arrondie au-dessus', g({}).monthly, 171429);
+  eq('objectif : mois restants (bornes incluses)', g({}).monthsLeft, 7);
+  eq('objectif : 0 épargné à mi-parcours -> en retard', g({}).state, 'behind');
+  eq('objectif : à la moitié à mi-parcours -> dans les temps', g({ saved: 600000 }).state, 'on-track');
+  eq('objectif : créé aujourd\'hui, rien épargné -> dans les temps', g({ createdAt: '2026-12-17T08:00:00.000Z' }).state, 'on-track');
+  eq('objectif : sans date de création -> jamais « en retard »', g({ createdAt: null }).state, 'on-track');
+}
+
+// ---------- Doublon à la saisie ----------
+{
+  const base = { id: 'a', type: 'expense', walletId: 'w1', targetWalletId: null, categoryId: 'c1', amount: 2500, date: '2026-12-17' };
+  const same = { type: 'expense', walletId: 'w1', categoryId: 'c1', amount: 2500, date: '2026-12-17' };
+  eq('doublon : identique -> trouvé', findSimilarTransaction(same, [base])?.id, 'a');
+  eq('doublon : autre jour -> rien', findSimilarTransaction({ ...same, date: '2026-12-16' }, [base]), null);
+  eq('doublon : autre montant -> rien', findSimilarTransaction({ ...same, amount: 2501 }, [base]), null);
+  eq('doublon : autre portefeuille -> rien', findSimilarTransaction({ ...same, walletId: 'w2' }, [base]), null);
+  eq('doublon : autre catégorie -> rien', findSimilarTransaction({ ...same, categoryId: 'c2' }, [base]), null);
+  eq('doublon : autre sens -> rien', findSimilarTransaction({ ...same, type: 'income' }, [base]), null);
+  eq('doublon : montant à 0 -> rien', findSimilarTransaction({ ...same, amount: 0 }, [{ ...base, amount: 0 }]), null);
+  eq('doublon : l\'opération modifiée ne se compte pas elle-même', findSimilarTransaction(same, [base], 'a'), null);
+  eq('doublon : virement vers un autre portefeuille -> rien', findSimilarTransaction({ type: 'transfer', walletId: 'w1', targetWalletId: 'w3', amount: 100, date: '2026-12-17' }, [{ id: 'b', type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }]), null);
+  eq('doublon : virement identique -> trouvé', findSimilarTransaction({ type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }, [{ id: 'b', type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }])?.id, 'b');
+  eq('doublon : flottant 0,1+0,2 vs 0,3 -> trouvé', findSimilarTransaction({ ...same, amount: 0.1 + 0.2 }, [{ ...base, amount: 0.3 }])?.id, 'a');
+}
 eq('événement : mai depuis octobre = mai de l\'année suivante', nextEventMonthKey(5, '2026-10'), '2027-05');
 eq('événement : décembre depuis octobre = cette année', nextEventMonthKey(12, '2026-10'), '2026-12');
 eq('événement : le mois courant compte (ce mois-ci)', nextEventMonthKey(10, '2026-10'), '2026-10');

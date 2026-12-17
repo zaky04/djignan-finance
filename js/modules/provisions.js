@@ -73,6 +73,37 @@ export function provisionStatus({ target, available, monthly, monthsElapsed, mon
   };
 }
 
+/** Rythme d'un objectif d'épargne qui a une date cible : combien mettre de côté par mois pour l'atteindre, et si l'on est dans
+    les temps. Pure. `saved` = ce qui est déjà réuni (la progression affichée sur la carte).
+    - 'done'     : objectif atteint ;
+    - 'late'     : la date cible est passée et il reste à réunir (`remaining`) ;
+    - 'behind'   : en retard sur le rythme régulier entre la création de l'objectif et la date cible ;
+    - 'on-track' : dans les temps ;
+    - null       : pas de date cible, donc rien à calculer.
+    `monthly` : reste ÷ mois restants (mois courant inclus, arrondi au-dessus). Le retard se mesure sur le temps écoulé depuis la
+    création de l'objectif : un objectif déjà bien rempli à sa création est donc « dans les temps ». */
+export function goalPace({ targetAmount, targetDate, createdAt, saved, decimals = 2 }, today) {
+  const target = Number(targetAmount) || 0;
+  const have = Math.max(0, Number(saved) || 0);
+  if (!(target > 0)) return null;
+  const remaining = Math.max(0, target - have);
+  if (remaining <= 0.005) return { state: 'done', remaining: 0, monthly: 0, monthsLeft: 0 };
+  if (!targetDate) return null;
+  if (targetDate < today) return { state: 'late', remaining, monthly: 0, monthsLeft: 0 };
+  const monthsLeft = monthsInclusive(today.slice(0, 7), targetDate.slice(0, 7));
+  const monthly = monthlyContribution(remaining, monthsLeft, decimals);
+  const day = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+  const start = createdAt ? day(createdAt) : NaN;
+  const total = day(targetDate) - start;
+  let state = 'on-track';
+  if (Number.isFinite(total) && total > 0) {
+    const elapsed = Math.min(1, Math.max(0, (day(today) - start) / total));
+    // Marge de 2 % de l'objectif : on ne parle de retard que s'il se voit.
+    if (have < target * elapsed - target * 0.02) state = 'behind';
+  }
+  return { state, remaining, monthly, monthsLeft };
+}
+
 /* ---------- Données ---------- */
 export async function loadProvisions() {
   const list = await getSetting(SETTING_KEY, []);

@@ -21,7 +21,8 @@
 
 import { STORES, dbGetAll, dbPut, dbDelete, logAudit, getSetting } from '../db.js';
 import { computeSavingsAllocations, walletUsage, withdrawalLockedUntil } from '../ledger.js';
-import { uuid, formatCurrency, formatDate, escapeHtml, percentage, openModal, confirmDialog, showToast, currencySelectHtml, wireCurrencySelect, readCurrencyValue, safeNumber } from '../utils.js';
+import { uuid, formatCurrency, formatDate, escapeHtml, percentage, openModal, confirmDialog, showToast, currencySelectHtml, wireCurrencySelect, readCurrencyValue, safeNumber, todayISO, ZERO_DECIMAL_CURRENCIES } from '../utils.js';
+import { goalPace } from './provisions.js';
 import { notifyDataChanged } from '../state.js';
 import { openWalletMoveModal, openWalletModal } from './wallets.js';
 import { t } from '../i18n.js';
@@ -40,6 +41,23 @@ function gaugeSvg(pct, color) {
       <circle cx="40" cy="40" r="${r}" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round"
         stroke-dasharray="${c}" stroke-dashoffset="${offset}"/>
     </svg>`;
+}
+
+/** Rythme d'un objectif daté : mensualité nécessaire et état (dans les temps / en retard), voir goalPace (provisions.js). */
+function paceHtml(g, saved) {
+  if (g.archived) return '';
+  const pace = goalPace({
+    targetAmount: g.targetAmount, targetDate: g.targetDate, createdAt: g.createdAt, saved,
+    decimals: ZERO_DECIMAL_CURRENCIES.has(g.currency) ? 0 : 2,
+  }, todayISO());
+  if (!pace || pace.state === 'done') return '';
+  if (pace.state === 'late') {
+    return `<div class="tx-sub"><span class="badge badge-neg">${t('Échéance dépassée')}</span> ${t('Il reste {amount} à réunir.', { amount: formatCurrency(pace.remaining, g.currency) })}</div>`;
+  }
+  const badge = pace.state === 'behind'
+    ? `<span class="badge badge-warn">${t('En retard')}</span>`
+    : `<span class="badge badge-pos">${t('Dans les temps')}</span>`;
+  return `<div class="tx-sub">${badge} ${t('Il faut {amount} par mois pendant {count} mois pour y arriver.', { amount: formatCurrency(pace.monthly, g.currency), count: pace.monthsLeft })}</div>`;
 }
 
 function goalCardHtml(g, progress) {
@@ -61,6 +79,7 @@ function goalCardHtml(g, progress) {
           <div class="fw-700 fs-15">${escapeHtml(g.name)}${info.linked ? '' : ` <span class="badge badge-neg">${t('Non lié')}</span>`}</div>
           <div class="tx-sub amount" data-value="${info.saved}">${formatCurrency(info.saved, g.currency)} / ${formatCurrency(g.targetAmount, g.currency)}</div>
           ${g.targetDate ? `<div class="tx-sub">${t('Échéance : {date}', { date: formatDate(g.targetDate) })}</div>` : ''}
+          ${paceHtml(g, info.saved)}
         </div>
       </div>
       ${walletLines ? `<div class="mt-10">${walletLines}</div>` : ''}

@@ -8,7 +8,7 @@
 import { STORES, dbGet, dbGetAll, dbAdd, dbPut, dbDelete, dbWriteBatch, logAudit, getSetting, setSetting } from '../db.js';
 import { openSmsImportModal, initSmsImport } from './sms-import.js';
 import { isVoiceSupported, listenOnce, parseSpokenEntry } from '../voice-input.js';
-import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions } from '../quick-templates.js';
+import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions, findSimilarSavedTransaction } from '../quick-templates.js';
 import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT } from '../ledger.js';
 import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
@@ -596,6 +596,15 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     }
     // min="0" sur le champ laisse passer 0 : une transaction à 0 ne veut rien dire et pollue la liste.
     if (!(record.amount > 0)) { showToast(tr('Saisissez un montant supérieur à 0.')); return; }
+    // Saisie en double ? (double toucher, SMS déjà noté à la main) : on prévient avant d'enregistrer, sans jamais bloquer.
+    // Seulement pour une NOUVELLE opération : modifier une note ou une date n'en crée pas de seconde.
+    if (!editTransaction && await findSimilarSavedTransaction(record)) {
+      const again = await confirmDialog(
+        tr('Une opération identique existe déjà ce jour-là ({amount}). L\'enregistrer quand même ?', { amount: formatCurrency(record.amount, allWallets.find((w) => w.id === walletId)?.currency || 'XOF') }),
+        { title: tr('Possible doublon'), confirmText: tr('Enregistrer quand même') },
+      );
+      if (!again) return;
+    }
     const before = editTransaction ? { ...editTransaction } : null;
     await dbPut(STORES.TRANSACTIONS, record);
     await logAudit({ entityType: 'transaction', entityId: record.id, action: editTransaction ? 'update' : 'create', before, after: record });
