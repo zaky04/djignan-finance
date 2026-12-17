@@ -126,16 +126,22 @@ export async function findSimilarSavedTransaction(candidate, ignoreId = null) {
 
 /** Enregistre un favori / une saisie guidée comme transaction, en un geste. Renvoie l'enregistrement créé, ou `null` si le montant manque
     ou si un portefeuille n'existe plus. Dépense / recette : portefeuille COURANT seulement. Déplacement (`type: 'transfer'`) : deux
-    portefeuilles non archivés, différents, de la MÊME devise (l'épargne est permise : « mettre de côté » est un déplacement). */
+    portefeuilles non archivés, différents (l'épargne est permise : « mettre de côté » est un déplacement). Entre deux DEVISES, `template.targetAmount`
+    (le montant reçu, dans la devise de l'arrivée) est obligatoire : sans lui, l'argent serait créé ou perdu (voir transferReceivedAmount, ledger.js). */
 export async function recordTemplateNow(template) {
   if (!(template.amount > 0)) return null;
   const allWallets = await dbGetAll(STORES.WALLETS);
   const wallet = allWallets.find((w) => w.id === template.walletId);
   const isTransfer = template.type === 'transfer';
   let targetWalletId = null;
+  let targetAmount = null;
   if (isTransfer) {
     const target = allWallets.find((w) => w.id === template.targetWalletId);
-    if (!wallet || wallet.archived || !target || target.archived || target.id === wallet.id || target.currency !== wallet.currency) return null;
+    if (!wallet || wallet.archived || !target || target.archived || target.id === wallet.id) return null;
+    if (target.currency !== wallet.currency) {
+      if (!(Number(template.targetAmount) > 0)) return null;
+      targetAmount = Number(template.targetAmount);
+    }
     targetWalletId = target.id;
   } else if (!wallet || !isDailyWallet(wallet)) return null;
   const record = {
@@ -145,6 +151,7 @@ export async function recordTemplateNow(template) {
     note: template.note || '', tags: [...new Set((Array.isArray(template.tags) ? template.tags : []).filter((s) => typeof s === 'string').map((s) => s.trim().slice(0, 30)).filter(Boolean))].slice(0, 10),
     reconciled: false, createdAt: new Date().toISOString(),
   };
+  if (targetAmount) record.targetAmount = targetAmount; // déplacement entre deux devises : le montant réellement reçu
   // Dépense exceptionnelle (hors suivi mensuel) : seulement si le choix diffère de celui de la catégorie (sinon la dépense suit sa catégorie).
   if (template.type === 'expense' && typeof template.exceptional === 'boolean') record.exceptional = template.exceptional;
   // Photo de justificatif facultative (saisie guidée) : déjà réduite par l'appelant, marquée comme telle (Paramètres > « Réduire les photos » ne la reproposera pas).

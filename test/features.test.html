@@ -871,16 +871,19 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   const { getWalletBalance: balanceOf } = await import('../js/ledger.js');
   const { recordTemplateNow: record } = await import('../js/quick-templates.js');
   const { buildTransferConfirmSpeech, buildTransferSavedSpeech } = await import('../js/speech-out.js');
-  await dbAdd(STORES.WALLETS, { id: 'w-t-eur', name: 'Compte euro', type: 'bank', currency: 'EUR', initialBalance: 500, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
+  const { dbPut: putWallet } = await import('../js/db.js');
+  const eurWallet = { id: 'w-t-eur', name: 'Compte euro', type: 'bank', currency: 'EUR', initialBalance: 500, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' };
+  await dbAdd(STORES.WALLETS, { ...eurWallet, archived: true }); // un seul portefeuille non archivé (w-e1) : rien à déplacer
   toastBox.textContent = '';
   await openEasyEntry('transfer');
-  ok('déplacement : sans deux portefeuilles de la même devise, rien ne s\'ouvre et un message l\'explique', !modalRoot.querySelector('.modal-backdrop') && toastBox.textContent.includes('deux portefeuilles dans la même devise'));
+  ok('déplacement : avec un seul portefeuille non archivé, rien ne s\'ouvre et un message l\'explique', !modalRoot.querySelector('.modal-backdrop') && toastBox.textContent.includes('il faut deux portefeuilles'));
+  await putWallet(STORES.WALLETS, eurWallet);
   await dbAdd(STORES.WALLETS, { id: 'w-t-cash', name: 'Espèces', type: 'cash', currency: 'XOF', initialBalance: 0, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
   await dbAdd(STORES.WALLETS, { id: 'w-t-save', name: 'Tirelire', type: 'savings', currency: 'XOF', initialBalance: 0, archived: false, usage: 'savings', createdAt: '2026-01-01T00:00:00.000Z' });
   await openEasyEntry('transfer');
-  eq('déplacement : on part d\'un portefeuille qui a un « jumeau » de même devise (épargne comprise, euro exclu)', [...modalRoot.querySelectorAll('[data-wallet]')].map((b) => b.dataset.wallet).sort(), ['w-e1', 'w-t-cash', 'w-t-save']);
+  eq('déplacement : on part de tout portefeuille non archivé, quelle que soit sa devise (épargne comprise)', [...modalRoot.querySelectorAll('[data-wallet]')].map((b) => b.dataset.wallet).sort(), ['w-e1', 'w-t-cash', 'w-t-eur', 'w-t-save']);
   press('[data-wallet="w-e1"]');
-  eq('déplacement : la destination ne propose ni le portefeuille de départ ni une autre devise', [...modalRoot.querySelectorAll('[data-target]')].map((b) => b.dataset.target).sort(), ['w-t-cash', 'w-t-save']);
+  eq('déplacement : la destination propose tous les autres portefeuilles, devise écrite sur chaque bouton', [[...modalRoot.querySelectorAll('[data-target]')].map((b) => b.dataset.target).sort(), modalRoot.querySelector('[data-target="w-t-eur"] .easy-wallet-cur')?.textContent], [['w-t-cash', 'w-t-eur', 'w-t-save'], 'EUR']);
   press('#easy-back');
   ok('déplacement : « Retour » revient au choix du portefeuille de départ', !!modalRoot.querySelector('[data-wallet="w-e1"]') && !modalRoot.querySelector('[data-target]'));
   press('[data-wallet="w-e1"]'); press('[data-target="w-t-cash"]');
@@ -893,6 +896,31 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   eq('déplacement : un virement de 3 000 F enregistré, à la date choisie, sans catégorie ni photo', [moved.walletId, moved.targetWalletId, moved.amount, moved.date, moved.categoryId, moved.receiptBlob], ['w-e1', 'w-t-cash', 3000, isoAgo(1), null, undefined]);
   eq('déplacement : le départ perd 3 000 F, la destination les gagne (rien ne se perd)', [before[0] - await balanceOf('w-e1'), (await balanceOf('w-t-cash')) - before[1]], [3000, 3000]);
   eq('déplacement : un virement ne compte ni comme dépense ni comme recette du mois', (await (await import('../js/ledger.js')).computeMonthSummary(isoAgo(1).slice(0, 7))).expenses >= 0, true);
+  // Déplacement entre deux devises (saisie guidée) : une étape « Combien arrive ? » après le montant
+  {
+    await openEasyEntry('transfer');
+    press('[data-wallet="w-t-eur"]'); press('[data-target="w-e1"]');
+    press('[data-key="1"]'); press('[data-key="0"]'); press('[data-key="0"]'); press('#easy-next');
+    ok('déplacement entre devises : après le montant, l\'écran demande combien arrive', modalRoot.querySelector('.easy-question')?.textContent.includes('arrive sur') && modalRoot.querySelector('#easy-next').disabled === true);
+    for (const k of ['6', '5', '6', '0', '0']) press(`[data-key="${k}"]`);
+    ok('déplacement entre devises : le taux obtenu s\'affiche pendant la frappe', modalRoot.querySelector('#easy-rate').textContent.includes('1 EUR = 656'));
+    press('#easy-back');
+    ok('déplacement entre devises : « Retour » revient au montant envoyé', !!modalRoot.querySelector('#easy-amount-num') && !modalRoot.querySelector('#easy-rate'));
+    press('#easy-next');
+    press('#easy-next');
+    const recap = modalRoot.querySelector('#easy-body').textContent;
+    ok('déplacement entre devises : le récapitulatif dit ce qui arrive et le taux', recap.includes('Reçu :') && recap.includes('Taux obtenu'));
+    const eurBefore = await balanceOf('w-t-eur'), xofBefore = await balanceOf('w-e1');
+    press('#easy-save'); await new Promise((r) => setTimeout(r, 500));
+    const crossTx = (await dbGetAll(STORES.TRANSACTIONS)).find((x) => x.type === 'transfer' && x.targetAmount > 0);
+    eq('déplacement entre devises : 100 € envoyés, 65 600 reçus, enregistrés sur la transaction', [crossTx?.walletId, crossTx?.targetWalletId, crossTx?.amount, crossTx?.targetAmount], ['w-t-eur', 'w-e1', 100, 65600]);
+    eq('déplacement entre devises : l\'euro perd 100, le franc CFA gagne 65 600', [eurBefore - await balanceOf('w-t-eur'), (await balanceOf('w-e1')) - xofBefore], [100, 65600]);
+    ok('déplacement entre devises : sans montant reçu, l\'enregistrement est refusé (aucun argent créé)', (await record({ type: 'transfer', walletId: 'w-t-eur', targetWalletId: 'w-e1', amount: 10 })) === null);
+    const viaRecord = await record({ type: 'transfer', walletId: 'w-t-eur', targetWalletId: 'w-e1', amount: 10, targetAmount: 6500 });
+    eq('déplacement entre devises : enregistré avec son montant reçu', viaRecord?.targetAmount, 6500);
+    const sameCur = await record({ type: 'transfer', walletId: 'w-e1', targetWalletId: 'w-t-cash', amount: 10, targetAmount: 99 });
+    ok('déplacement même devise : un montant reçu éventuel est ignoré', sameCur && !('targetAmount' in sameCur));
+  }
   // Refus au moment d'enregistrer : même portefeuille, autre devise, archivé, destination absente
   await dbAdd(STORES.WALLETS, { id: 'w-t-old', name: 'Ancien', type: 'cash', currency: 'XOF', initialBalance: 0, archived: true, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
   const refused = [];
@@ -903,6 +931,8 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   ok('déplacement : vers un portefeuille d\'épargne (mettre de côté) est permis', !!toSavings && toSavings.targetWalletId === 'w-t-save');
   eq('déplacement : textes à voix haute', [buildTransferConfirmSpeech({ amount: 3000, currency: 'XOF', fromName: 'Orange Money', toName: 'Espèces' }), buildTransferSavedSpeech({ amount: 3000, currency: 'XOF', fromName: 'Orange Money', toName: 'Espèces', balance: 91500 })],
     ['Déplacement de trois mille francs CFA, de Orange Money vers Espèces. Pour enregistrer, touchez le bouton vert.', "C'est noté : trois mille francs CFA déplacés de Orange Money vers Espèces. Il vous reste quatre-vingt-onze mille cinq cents francs CFA sur Orange Money."]);
+  ok('déplacement entre devises : les textes à voix haute disent aussi ce qui arrive', buildTransferConfirmSpeech({ amount: 100, currency: 'EUR', fromName: 'Euro', toName: 'Mobile', received: 65600, toCurrency: 'XOF' }).includes('qui reçoit soixante-cinq mille six cents francs CFA')
+    && buildTransferSavedSpeech({ amount: 100, currency: 'EUR', fromName: 'Euro', toName: 'Mobile', received: 65600, toCurrency: 'XOF' }).includes('qui reçoit soixante-cinq mille six cents francs CFA'));
   // Points d'entrée : bouton « + » (3e choix) et accueil facile (bouton pleine largeur)
   const { openEasyChooser: chooser3 } = await import('../js/easy-home.js');
   modalRoot.innerHTML = ''; chooser3();

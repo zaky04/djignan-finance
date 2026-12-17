@@ -4480,6 +4480,17 @@ Avant : un virement appliquait le MÊME montant aux deux portefeuilles, donc la 
 
 Vérifié : `test/ledger.test.html` 175/175, `test/features.test.html` 790/790 (+11 : montant reçu, soldes, libellés, taux, import CSV) ; dans le navigateur (formulaire réel, mobile 375 px) : cible dans une autre devise → ligne « Montant reçu » + taux affiché, enregistrement refusé sans montant reçu, soldes EUR 900 / XOF 65 600, ligne « Reçu : 65 600 F CFA », modification du montant reçu, retour à une cible de même devise (champ retiré, soldes justes), export CSV à 10 colonnes. **Non vérifié** : l'affichage en anglais, la fiche portefeuille à l'écran, un vrai téléphone.
 
+### 17 décembre 2026 (suite) — Virement entre deux devises dans l'accueil facile (`v226`)
+
+Suite directe de l'entrée précédente : la saisie guidée « Je déplace de l'argent » acceptait seulement deux portefeuilles de même devise.
+
+- **Parcours** (`easy-home.js`, `openEasyEntry`) : le départ et l'arrivée proposent tous les portefeuilles non archivés (la devise est écrite sur chaque bouton). Si les devises diffèrent, une étape `received` s'ajoute après le montant : « Combien arrive sur « X » ? » (pavé de la devise d'arrivée, taux obtenu affiché dès qu'un montant est tapé, « Retour » ramène au montant). Le récapitulatif ajoute « Reçu : … » et le taux. Les points de progression comptent l'étape en plus. `state.targetAmount` est vidé si l'on change de départ ou d'arrivée (la devise a pu changer).
+- **Enregistrement** : `recordTemplateNow` (`quick-templates.js`) accepte deux devises **seulement avec `targetAmount` > 0** (sinon `null`, rien n'est écrit : pas d'argent créé) ; entre deux portefeuilles de même devise, un `targetAmount` éventuel est ignoré. Le message « il faut deux portefeuilles » remplace l'ancien « …dans la même devise ».
+- **Voix** : `buildTransferConfirmSpeech` / `buildTransferSavedSpeech` (`speech-out.js`) ajoutent « …, qui reçoit {montant} » quand `received` est donné.
+- **Toujours volontairement absents** : « Corriger le montant » et « Corriger les portefeuilles » d'un virement entre devises dans le détail de l'accueil facile (corriger l'un laisserait l'autre périmé) — le détail l'explique et propose de supprimer puis refaire, ou d'ouvrir Transactions ; les favoris (jamais créés depuis un virement) ; l'import SMS ; le menu Verser/Retirer d'un portefeuille.
+
+Vérifié : `test/ledger.test.html` 175/175, `test/features.test.html` 800/800 (anciens tests « même devise seulement » réécrits ; +10 : parcours complet avec taux et récapitulatif, soldes 100 € → 65 600 F CFA, refus sans montant reçu, montant reçu ignoré en même devise, voix) ; dans le navigateur (mobile 375 px), parcours réel jusqu'à « Oui, enregistrer » : soldes EUR 900 / XOF 65 600, détail avec « Reçu : 65 600 F CFA » et boutons de correction absents. **Non vérifié** : l'affichage en anglais, la lecture à voix haute réelle, un vrai téléphone.
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :

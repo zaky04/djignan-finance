@@ -151,14 +151,18 @@ export function buildConfirmSpeech(info) {
 
 /** Déplacement d'argent entre deux portefeuilles : lu avant l'enregistrement. */
 export function buildTransferConfirmSpeech(info) {
-  const { amount, currency, fromName = '', toName = '' } = info;
+  const { amount, currency, fromName = '', toName = '', received = 0, toCurrency = currency } = info;
+  // Entre deux devises (`received` > 0) : on dit aussi ce qui arrive de l'autre côté.
+  if (received > 0) return t("Déplacement de {amount}, de {from} vers {to}, qui reçoit {received}. Pour enregistrer, touchez le bouton vert.", { amount: spokenAmount(amount, currency), from: fromName, to: toName, received: spokenAmount(received, toCurrency) });
   return t("Déplacement de {amount}, de {from} vers {to}. Pour enregistrer, touchez le bouton vert.", { amount: spokenAmount(amount, currency), from: fromName, to: toName });
 }
 
 /** Déplacement enregistré : ce qui a été fait, et ce qui reste sur le portefeuille d'où part l'argent. */
 export function buildTransferSavedSpeech(info) {
-  const { amount, currency, fromName = '', toName = '', balance = null } = info;
-  const parts = [t("C'est noté : {amount} déplacés de {from} vers {to}.", { amount: spokenAmount(amount, currency), from: fromName, to: toName })];
+  const { amount, currency, fromName = '', toName = '', balance = null, received = 0, toCurrency = currency } = info;
+  const parts = [received > 0
+    ? t("C'est noté : {amount} déplacés de {from} vers {to}, qui reçoit {received}.", { amount: spokenAmount(amount, currency), from: fromName, to: toName, received: spokenAmount(received, toCurrency) })
+    : t("C'est noté : {amount} déplacés de {from} vers {to}.", { amount: spokenAmount(amount, currency), from: fromName, to: toName })];
   if (balance !== null && balance !== undefined && fromName) {
     if (balance < -0.004) parts.push(t('Attention : {wallet} est en négatif, il manque {amount}.', { wallet: fromName, amount: spokenAmount(balance, currency) }));
     else parts.push(t('Il vous reste {amount} sur {wallet}.', { amount: spokenAmount(balance, currency), wallet: fromName }));

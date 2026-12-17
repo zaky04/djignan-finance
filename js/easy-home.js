@@ -19,7 +19,7 @@
 import { STORES, dbGetAll, dbAdd, dbPut, dbDelete, logAudit, getSetting, setSetting } from './db.js';
 import {
   computeNetWorthComposition, computeEndOfMonthForecast, computeBudgetVsActual, computeSafeToSpend,
-  getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds, TECHNICAL_TAGS,
+  getWalletBalance, checkUnusualExpense, isDailyWallet, getEnrichedTransactions, exceptionalCategoryIds, TECHNICAL_TAGS, describeExchangeRate,
 } from './ledger.js';
 import { recordTemplateNow, undoRecordedTemplate, recordSplitNow, undoRecordedSplit, pastOrTodayISO, findSimilarSavedTransaction } from './quick-templates.js';
 import {
@@ -196,7 +196,7 @@ export async function openEasyTxDetail(id, { onChange = null } = {}) {
       ${visibleTags.length ? `<div class="easy-summary-line">${icon('tag', 22)} ${escapeHtml(visibleTags.join(' · '))}</div>` : ''}
     </div>
     ${linked ? `<p class="easy-hint">${escapeHtml(t("Cette opération est liée à un prêt, un investissement, une tontine ou une dépense partagée : pour la supprimer, supprimez l'élément d'origine."))}</p>` : ''}
-    ${crossTransfer ? `<p class="easy-hint">${escapeHtml(t('Ce déplacement change de devise : pour corriger les montants ou les portefeuilles, ouvrez-le depuis le menu Transactions.'))}</p>` : ''}
+    ${crossTransfer ? `<p class="easy-hint">${escapeHtml(t('Ce déplacement change de devise : pour corriger les montants ou les portefeuilles, supprimez-le et refaites-le, ou ouvrez-le depuis le menu Transactions.'))}</p>` : ''}
     <div class="easy-actions easy-actions-stack">
       ${linked || crossTransfer ? '' : `<button type="button" class="btn btn-primary easy-btn" id="easy-tx-fix">${icon('edit', 24)} ${escapeHtml(t('Corriger le montant'))}</button>`}
       ${linked || isTransfer ? '' : `<button type="button" class="btn btn-ghost easy-btn" id="easy-tx-cat">${icon('tag', 24)} ${escapeHtml(t('Corriger la catégorie'))}</button>`}
@@ -745,13 +745,14 @@ export async function openEasyEntry(type) {
   primeSpeech(); // dans le geste du clic, avant tout await (voir primeSpeech)
   const [allWallets, allCategories, allTx] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.CATEGORIES), dbGetAll(STORES.TRANSACTIONS)]);
   const isTransfer = type === 'transfer';
-  // Déplacer de l'argent : tous les portefeuilles non archivés (l'épargne aussi), mais seulement vers un autre de la MÊME devise.
+  // Déplacer de l'argent : tous les portefeuilles non archivés (l'épargne aussi), vers n'importe quel autre. Si les devises diffèrent, une étape
+  // « Combien arrive ? » demande le montant reçu (voir transferReceivedAmount, ledger.js).
   const pool = allWallets.filter((w) => !w.archived);
-  const peersOf = (w) => pool.filter((o) => o.id !== w.id && o.currency === w.currency);
+  const peersOf = (w) => pool.filter((o) => o.id !== w.id);
   const wallets = isTransfer ? pool.filter((w) => peersOf(w).length > 0) : allWallets.filter(isDailyWallet);
   if (!wallets.length) {
     showToast(isTransfer
-      ? t("Pour déplacer de l'argent, il faut deux portefeuilles dans la même devise (menu Plus, puis Portefeuilles).")
+      ? t("Pour déplacer de l'argent, il faut deux portefeuilles (menu Plus, puis Portefeuilles).")
       : t("Créez d'abord un portefeuille (menu Plus, puis Portefeuilles)."));
     return;
   }
@@ -767,7 +768,7 @@ export async function openEasyEntry(type) {
   const categories = allCategories.filter((c) => c.type === type && !c.parentId)
     .sort((a, b) => (usage.get(b.id) || 0) - (usage.get(a.id) || 0) || a.name.localeCompare(b.name));
 
-  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null, tags: [], tagsOpen: false,
+  const state = { step: (wallets.length > 1 || isTransfer) ? 'wallet' : 'amount', walletId: wallets[0].id, targetId: null, amount: '', targetAmount: '', categoryId: null, note: '', date: todayISO(), photo: null, photoUrl: '', exceptional: null, tags: [], tagsOpen: false,
     splitRows: [], splitCat: null, splitAmount: '' }; // « Diviser » : les parties déjà posées, la catégorie en cours de montant, son montant en cours
   const tagChoices = isTransfer ? [] : await topTagChoices(8, allTx);
   tagDraft = '';
@@ -781,6 +782,8 @@ export async function openEasyEntry(type) {
   const currency = () => wallet().currency;
   const allowDecimal = () => !ZERO_DECIMAL_CURRENCIES.has(currency());
   const target = () => pool.find((w) => w.id === state.targetId) || null;
+  /** Le portefeuille d'arrivée, SI sa devise n'est pas celle du départ (il faut alors demander le montant reçu) ; sinon `null`. */
+  const crossTarget = () => { const tg = isTransfer ? target() : null; return tg && tg.currency !== currency() ? tg : null; };
   const title = isTransfer ? t("Je déplace de l'argent") : type === 'income' ? t("J'ai reçu de l'argent") : t("J'ai dépensé de l'argent");
 
   let listening = null; // dictée de la note en cours : arrêtée à la fermeture de la fenêtre et avant tout nouveau dessin de l'écran « C'est bon ? »
@@ -790,7 +793,7 @@ export async function openEasyEntry(type) {
   const stepEl = modal.el.querySelector('#easy-step');
 
   function stepDots() {
-    const order = isTransfer ? ['wallet', 'target', 'amount', 'confirm'] : wallets.length > 1 ? ['wallet', 'amount', 'category', 'confirm'] : ['amount', 'category', 'confirm'];
+    const order = isTransfer ? ['wallet', 'target', 'amount', ...(crossTarget() ? ['received'] : []), 'confirm'] : wallets.length > 1 ? ['wallet', 'amount', 'category', 'confirm'] : ['amount', 'category', 'confirm'];
     const current = state.step === 'splitcat' || state.step === 'splitamt' ? 'category' : state.step; // les écrans de division sont l'étape « catégorie »
     return `<div class="easy-dots" aria-hidden="true">${order.map((s) => `<span class="${s === current ? 'is-current' : (order.indexOf(s) < order.indexOf(current) ? 'is-done' : '')}"></span>`).join('')}</div>`;
   }
@@ -801,6 +804,7 @@ export async function openEasyEntry(type) {
     if (state.step === 'wallet') renderWalletStep(body);
     else if (state.step === 'target') renderTargetStep(body);
     else if (state.step === 'amount') renderAmountStep(body);
+    else if (state.step === 'received') renderReceivedStep(body);
     else if (state.step === 'category') renderCategoryStep(body);
     else if (state.step === 'splitcat') renderSplitCategoryStep(body);
     else if (state.step === 'splitamt') renderSplitAmountStep(body);
@@ -815,7 +819,7 @@ export async function openEasyEntry(type) {
         ${wallets.map((w) => walletTileHtml(w, 'data-wallet')).join('')}
       </div>`;
     body.querySelectorAll('[data-wallet]').forEach((btn) => btn.addEventListener('click', () => {
-      if (state.walletId !== btn.dataset.wallet) state.amount = ''; // la devise peut changer : on repart d'un montant vide
+      if (state.walletId !== btn.dataset.wallet) { state.amount = ''; state.targetAmount = ''; } // la devise peut changer : on repart d'un montant vide
       state.walletId = btn.dataset.wallet;
       if (isTransfer) {
         if (state.targetId && !peersOf(wallet()).some((o) => o.id === state.targetId)) state.targetId = null; // l'ancienne destination n'est plus possible
@@ -826,7 +830,7 @@ export async function openEasyEntry(type) {
     }));
   }
 
-  /** Déplacement : vers quel portefeuille ? (seulement ceux de la même devise que celui d'où part l'argent) */
+  /** Déplacement : vers quel portefeuille ? (tous les autres ; la devise est écrite sur chaque bouton) */
   function renderTargetStep(body) {
     const peers = peersOf(wallet());
     body.innerHTML = `
@@ -835,7 +839,7 @@ export async function openEasyEntry(type) {
         ${peers.map((w) => walletTileHtml(w, 'data-target')).join('')}
       </div>
       <div class="easy-actions"><button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button></div>`;
-    body.querySelectorAll('[data-target]').forEach((btn) => btn.addEventListener('click', () => { state.targetId = btn.dataset.target; go('amount'); }));
+    body.querySelectorAll('[data-target]').forEach((btn) => btn.addEventListener('click', () => { if (state.targetId !== btn.dataset.target) state.targetAmount = ''; state.targetId = btn.dataset.target; go('amount'); }));
     body.querySelector('#easy-back').addEventListener('click', () => go('wallet'));
   }
 
@@ -913,7 +917,45 @@ export async function openEasyEntry(type) {
         showToast(t('Montant lu sur le ticket : vérifiez-le.'));
       } else showToast(t("Je n'ai pas pu lire le montant : tapez-le."));
     });
-    nextBtn.addEventListener('click', () => { state.splitRows = []; go(isTransfer ? 'confirm' : 'category'); }); // un déplacement n'a pas de catégorie ; un autre montant efface une division commencée
+    nextBtn.addEventListener('click', () => { state.splitRows = []; go(isTransfer ? (crossTarget() ? 'received' : 'confirm') : 'category'); }); // un déplacement n'a pas de catégorie ; un autre montant efface une division commencée
+    refresh();
+  }
+
+  /** Déplacement entre deux devises : combien arrive RÉELLEMENT sur le portefeuille d'arrivée ? (frais et taux du jour compris — rien n'est converti à sa place).
+      Le taux obtenu s'affiche dès qu'un montant est tapé, pour qu'un zéro de trop saute aux yeux. */
+  function renderReceivedStep(body) {
+    const tg = target();
+    const decimals = !ZERO_DECIMAL_CURRENCIES.has(tg.currency);
+    const keys = [...KEYPAD_ROWS, decimals ? '.' : '000', '0', 'back'];
+    body.innerHTML = `
+      <p class="easy-question">${escapeHtml(t('Combien arrive sur « {wallet} » ?', { wallet: tg.name }))}</p>
+      <p class="easy-hint">${escapeHtml(t('Vous envoyez {amount}.', { amount: formatCurrency(Number(state.amount) || 0, currency()) }))}</p>
+      <div class="easy-amount" aria-live="polite"><span id="easy-amount-num"></span></div>
+      <div class="easy-amount-words" id="easy-amount-words"></div>
+      <p class="easy-hint" id="easy-rate"></p>
+      <div class="easy-keypad">
+        ${keys.map((k) => `<button type="button" class="easy-key ${k === 'back' ? 'is-back' : ''}" data-key="${k}" ${k === 'back' ? `aria-label="${escapeHtml(t('Effacer le dernier chiffre'))}"` : ''}>${k === 'back' ? icon('backspace', 26) : k === '.' ? (getLanguage() === 'en' ? '.' : ',') : k}</button>`).join('')}
+      </div>
+      <div class="easy-actions">
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-back">${t('Retour')}</button>
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-clear">${t('Tout effacer')}</button>
+        <button type="button" class="btn btn-primary easy-btn easy-next" id="easy-next">${t('Suivant')} ${icon('chevron', 20)}</button>
+      </div>`;
+    const numEl = body.querySelector('#easy-amount-num');
+    const wordsEl = body.querySelector('#easy-amount-words');
+    const rateEl = body.querySelector('#easy-rate');
+    const nextBtn = body.querySelector('#easy-next');
+    function refresh() {
+      const n = Number(state.targetAmount) || 0;
+      numEl.textContent = formatCurrency(n, tg.currency);
+      wordsEl.textContent = n > 0 ? spokenAmount(n, tg.currency) : '';
+      rateEl.textContent = n > 0 ? describeExchangeRate(Number(state.amount) || 0, currency(), n, tg.currency) : '';
+      nextBtn.disabled = !(n > 0);
+    }
+    body.querySelectorAll('[data-key]').forEach((btn) => btn.addEventListener('click', () => { state.targetAmount = keypadPress(state.targetAmount, btn.dataset.key, { allowDecimal: decimals }); refresh(); }));
+    body.querySelector('#easy-clear').addEventListener('click', () => { state.targetAmount = keypadPress(state.targetAmount, 'clear'); refresh(); });
+    body.querySelector('#easy-back').addEventListener('click', () => go('amount'));
+    nextBtn.addEventListener('click', () => go('confirm'));
     refresh();
   }
 
@@ -1030,7 +1072,9 @@ export async function openEasyEntry(type) {
         <div class="easy-summary-words">${escapeHtml(spokenAmount(n, currency()))}</div>
         ${isTransfer
           ? `<div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('De {name}', { name: wallet().name }))}</div>
-        <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('Vers {name}', { name: target() ? target().name : '' }))}</div>`
+        <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(t('Vers {name}', { name: target() ? target().name : '' }))}</div>${crossTarget() ? `
+        <div class="easy-summary-line">${icon('swap', 22)} ${escapeHtml(t('Reçu : {amount}', { amount: formatCurrency(Number(state.targetAmount) || 0, crossTarget().currency) }))}</div>
+        <p class="easy-hint">${escapeHtml(describeExchangeRate(n, currency(), Number(state.targetAmount) || 0, crossTarget().currency))}</p>` : ''}`
           : `${isSplit ? splitLinesHtml() : `<div class="easy-summary-line"><span style="color:${look.color};">${icon(look.icon, 22)}</span> ${escapeHtml(catName)}</div>`}
         <div class="easy-summary-line">${icon('wallet', 22)} ${escapeHtml(wallet().name)}</div>`}
       </div>
@@ -1112,7 +1156,7 @@ export async function openEasyEntry(type) {
     body.querySelector('#easy-say')?.addEventListener('click', () => {
       primeSpeech();
       speak(isTransfer
-        ? buildTransferConfirmSpeech({ amount: n, currency: currency(), fromName: wallet().name, toName: target() ? target().name : '' })
+        ? buildTransferConfirmSpeech({ amount: n, currency: currency(), fromName: wallet().name, toName: target() ? target().name : '', received: crossTarget() ? Number(state.targetAmount) || 0 : 0, toCurrency: crossTarget()?.currency })
         : buildConfirmSpeech({ type, amount: n, currency: currency(), categoryName: isSplit ? catName : (cat ? cat.name : ''), walletName: wallet().name }));
     });
     // Jour de l'opération : aujourd'hui par défaut ; hier, avant-hier, ou un autre jour (jamais dans le futur). On note souvent en fin de journée,
@@ -1194,6 +1238,7 @@ export async function openEasyEntry(type) {
         ? await recordSplitNow({ type, walletId: state.walletId, amount: n, note: state.note.trim(), date: state.date, receiptBlob: state.photo, tags: state.tags, auditNote: t('Saisie guidée (accueil facile)') }, state.splitRows)
         : await recordTemplateNow({
           type, walletId: state.walletId, targetWalletId: isTransfer ? state.targetId : null, categoryId: isTransfer ? null : state.categoryId,
+          targetAmount: crossTarget() ? Number(state.targetAmount) : undefined,
           amount: n, note: state.note.trim(), date: state.date, receiptBlob: isTransfer ? null : state.photo,
           exceptional: type === 'expense' && state.exceptional !== null ? state.exceptional : undefined,
           tags: isTransfer ? [] : state.tags,
@@ -1207,6 +1252,7 @@ export async function openEasyEntry(type) {
       }
       const walletName = wallet().name;
       const targetName = target() ? target().name : '';
+      const receivedSaid = record.targetAmount > 0 ? { received: record.targetAmount, toCurrency: crossTarget()?.currency } : {}; // lu avant que la fenêtre ne soit fermée
       const cur = currency();
       const walletId = state.walletId;
       modal.close();
@@ -1222,7 +1268,7 @@ export async function openEasyEntry(type) {
       });
       if (await isSpeakConfirmationsEnabled()) {
         speak(isTransfer
-          ? buildTransferSavedSpeech({ amount: n, currency: cur, fromName: walletName, toName: targetName, balance: await getWalletBalance(walletId) })
+          ? buildTransferSavedSpeech({ amount: n, currency: cur, fromName: walletName, toName: targetName, balance: await getWalletBalance(walletId), ...receivedSaid })
           : buildSavedSpeech({ type, amount: n, currency: cur, categoryName: isSplit ? catName : (cat ? cat.name : ''), walletName, balance: await getWalletBalance(walletId) }));
       }
     });
