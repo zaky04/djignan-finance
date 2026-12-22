@@ -22,7 +22,7 @@ import {
 } from './modules/debts.js';
 import { openPersonReminder } from './modules/person-ledger.js';
 import {
-  isSpeechSupported, speak, stopSpeaking, primeSpeech, spokenAmount, buildDebtSpeech, isSpeakConfirmationsEnabled,
+  isSpeechSupported, speak, stopSpeaking, primeSpeech, primeSpeechForConfirmations, spokenAmount, buildDebtSpeech, isSpeakConfirmationsEnabled,
 } from './speech-out.js';
 import { formatCurrency, formatDate, escapeHtml, openModal, showToast, intlLocale, todayISO, localISODate, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { notifyDataChanged } from './state.js';
@@ -145,7 +145,7 @@ export function openEasyDebtFix(debt, kind, { onChange = null } = {}) {
 
 /** `kind` : 'owed' (« On me doit », créances) ou 'owe' (« Je dois », dettes). */
 export async function openEasyDebts(kind) {
-  primeSpeech(); // dans le geste du clic, avant tout await
+  primeSpeechForConfirmations(); // dans le geste du clic, avant tout await ; seulement si les confirmations sont lues
   const debtType = kind === 'owed' ? 'receivable' : 'debt';
   const [open, allWallets, allDebts, baseCurrency] = await Promise.all([listOpenDebts(debtType), dbGetAll(STORES.WALLETS), dbGetAll(STORES.DEBTS), getSetting('baseCurrency', 'XOF')]);
   const dailyWallets = allWallets.filter(isDailyWallet);
@@ -437,7 +437,7 @@ export async function openEasyDebts(kind) {
     body.querySelector('#easy-say')?.addEventListener('click', () => { primeSpeech(); speak(buildDebtSpeech(sentenceInfo({ left }))); });
     body.querySelector('#easy-fix').addEventListener('click', () => { noteListening?.controller.stop(); go('amount'); });
     body.querySelector('#easy-save').addEventListener('click', async (e) => {
-      primeSpeech();
+      primeSpeechForConfirmations();
       const saveBtn = e.currentTarget;
       saveBtn.disabled = true; // un seul enregistrement, même en cas de double toucher
       const date = state.date;

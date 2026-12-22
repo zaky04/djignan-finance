@@ -54,7 +54,7 @@ import { initEasyHome, applyEasyHome, renderEasyHome, setEasyHome, openAddEntry 
 import { openEasyDebts } from './easy-debts.js';
 import { maybeRunMonthlyBackupCheck } from './backup-verify.js';
 import { queueSharedSms } from './sms-queue.js';
-import { isSpeechSupported } from './speech-out.js';
+import { isSpeechSupported, setSpeakConfirmationsCache } from './speech-out.js';
 
 const VIEW_RENDERERS = {
   // Accueil facile (easy-home.js) : rendu en plus du tableau de bord, seulement si le réglage est activé.
@@ -444,7 +444,7 @@ async function maybeShowOnboarding() {
         el.querySelector('#ob-mode-easy').addEventListener('click', async () => {
           await setUiMode('simple');
           await setEasyHome(true);
-          if (isSpeechSupported()) await setSetting('speakConfirmations', true);
+          if (isSpeechSupported()) { await setSetting('speakConfirmations', true); setSpeakConfirmationsCache(true); }
           next();
         });
         el.querySelector('#ob-mode-simple').addEventListener('click', async () => { await setUiMode('simple'); next(); });

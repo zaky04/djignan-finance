@@ -55,6 +55,23 @@ export function primeSpeech() {
   try { window.speechSynthesis.speak(new window.SpeechSynthesisUtterance('')); } catch { /* sans effet */ }
 }
 
+/* Préparer la voix « au cas où » n'est PAS anodin : sur Android, toute demande de parole, même une phrase vide, fait réclamer la priorité audio au
+   système, et la musique de l'utilisateur se met en pause (sans toujours reprendre). On ne prépare donc la voix, avant un enregistrement, que si
+   la lecture des confirmations est activée. Le réglage est copié ici : il faut pouvoir le lire SANS `await`, dans le geste du clic. */
+let speakConfirmationsOn = false;
+
+/** Met à jour la copie du réglage `speakConfirmations` (appelée quand on le change dans Paramètres, ou à l'onboarding). */
+export function setSpeakConfirmationsCache(on) { speakConfirmationsOn = !!on && isSpeechSupported(); }
+
+/** Charge la copie du réglage au démarrage (best-effort : un échec laisse « désactivé », donc aucune préparation de la voix). */
+export function loadSpeakConfirmationsCache() { return isSpeakConfirmationsEnabled().catch(() => false); }
+
+/** Comme primeSpeech(), mais seulement si les confirmations lues à voix haute sont activées. À utiliser pour les ouvertures de saisie et les
+    enregistrements ; primeSpeech() reste pour les boutons où l'utilisateur DEMANDE à entendre (« Écouter », « Mon solde », test de la voix). */
+export function primeSpeechForConfirmations() {
+  if (speakConfirmationsOn) primeSpeech();
+}
+
 export function stopSpeaking() {
   if (!isSpeechSupported()) return;
   try { window.speechSynthesis.cancel(); } catch { /* sans effet */ }
@@ -221,5 +238,7 @@ export function buildMonthSpeech(recap) {
 
 /** Réglage « lire à voix haute les confirmations » (clé speakConfirmations, désactivé par défaut). */
 export async function isSpeakConfirmationsEnabled() {
-  return isSpeechSupported() && !!(await getSetting('speakConfirmations', false));
+  const on = isSpeechSupported() && !!(await getSetting('speakConfirmations', false));
+  speakConfirmationsOn = on; // garde la copie lisible sans await (voir primeSpeechForConfirmations)
+  return on;
 }

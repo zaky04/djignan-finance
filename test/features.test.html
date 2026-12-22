@@ -390,6 +390,34 @@ eq('provision : rien à réunir -> 0', monthlyContribution(0, 6, 0), 0);
   eq('doublon : virement identique -> trouvé', findSimilarTransaction({ type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }, [{ id: 'b', type: 'transfer', walletId: 'w1', targetWalletId: 'w2', amount: 100, date: '2026-12-17' }])?.id, 'b');
   eq('doublon : flottant 0,1+0,2 vs 0,3 -> trouvé', findSimilarTransaction({ ...same, amount: 0.1 + 0.2 }, [{ ...base, amount: 0.3 }])?.id, 'a');
 }
+// ---------- Voix : ne pas réveiller la synthèse vocale pour rien (la musique de l'utilisateur s'arrêterait) ----------
+{
+  const speech = await import('../js/speech-out.js');
+  const realSynth = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+  const realUtterance = Object.getOwnPropertyDescriptor(window, 'SpeechSynthesisUtterance');
+  let spoken = 0;
+  Object.defineProperty(window, 'speechSynthesis', { value: { speak: () => { spoken++; }, cancel() {}, getVoices: () => [] }, configurable: true });
+  Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: function (t) { this.text = t; }, configurable: true });
+  try {
+    await setSetting('speakConfirmations', false);
+    await speech.isSpeakConfirmationsEnabled();
+    speech.primeSpeechForConfirmations();
+    eq('voix : confirmations désactivées -> aucune préparation de la voix (la musique continue)', spoken, 0);
+    speech.primeSpeech();
+    eq('voix : un bouton « Écouter » (primeSpeech) prépare bien la voix', spoken, 1);
+    await setSetting('speakConfirmations', true);
+    eq('voix : réglage activé -> isSpeakConfirmationsEnabled le dit', await speech.isSpeakConfirmationsEnabled(), true);
+    speech.primeSpeechForConfirmations();
+    eq('voix : confirmations activées -> la voix est préparée dans le geste du clic', spoken, 2);
+    speech.setSpeakConfirmationsCache(false);
+    speech.primeSpeechForConfirmations();
+    eq('voix : réglage coupé dans Paramètres -> plus de préparation', spoken, 2);
+  } finally {
+    if (realSynth) Object.defineProperty(window, 'speechSynthesis', realSynth); else delete window.speechSynthesis;
+    if (realUtterance) Object.defineProperty(window, 'SpeechSynthesisUtterance', realUtterance); else delete window.SpeechSynthesisUtterance;
+    await setSetting('speakConfirmations', false);
+  }
+}
 // ---------- Virement entre deux devises ----------
 {
   const { transferReceivedAmount, transferReceivedLabel, describeExchangeRate, walletBalancesAsOf } = await import('../js/ledger.js');

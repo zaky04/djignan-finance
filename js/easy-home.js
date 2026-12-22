@@ -23,7 +23,7 @@ import {
 } from './ledger.js';
 import { recordTemplateNow, undoRecordedTemplate, recordSplitNow, undoRecordedSplit, pastOrTodayISO, findSimilarSavedTransaction } from './quick-templates.js';
 import {
-  isSpeechSupported, speak, stopSpeaking, primeSpeech, spokenAmount,
+  isSpeechSupported, speak, stopSpeaking, primeSpeech, primeSpeechForConfirmations, loadSpeakConfirmationsCache, spokenAmount,
   buildBalanceSpeech, buildSavedSpeech, buildConfirmSpeech, buildTransferSavedSpeech, buildTransferConfirmSpeech, buildMonthSpeech, isSpeakConfirmationsEnabled,
 } from './speech-out.js';
 import { loadMonthlyRecap } from './monthly-recap.js';
@@ -742,7 +742,7 @@ const KEYPAD_ROWS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 /** Ouvre la saisie guidée pour une dépense ou une recette. */
 export async function openEasyEntry(type) {
-  primeSpeech(); // dans le geste du clic, avant tout await (voir primeSpeech)
+  primeSpeechForConfirmations(); // dans le geste du clic, avant tout await ; seulement si les confirmations sont lues (sinon la musique de l'utilisateur s'arrête pour rien)
   const [allWallets, allCategories, allTx] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.CATEGORIES), dbGetAll(STORES.TRANSACTIONS)]);
   const isTransfer = type === 'transfer';
   // Déplacer de l'argent : tous les portefeuilles non archivés (l'épargne aussi), vers n'importe quel autre. Si les devises diffèrent, une étape
@@ -1218,7 +1218,7 @@ export async function openEasyEntry(type) {
     });
     body.querySelector('#easy-fix').addEventListener('click', () => { listening?.controller.stop(); state.splitRows = []; go('amount'); });
     body.querySelector('#easy-save').addEventListener('click', async (e) => {
-      primeSpeech(); // avant tout await : la lecture de confirmation suit l'enregistrement
+      primeSpeechForConfirmations(); // avant tout await : la lecture de confirmation suit l'enregistrement (rien si elle est désactivée)
       listening?.controller.stop(); // une dictée en cours ne doit pas survivre à la fenêtre
       const saveBtn = e.currentTarget; // e.currentTarget vaut null après un await : on le garde avant
       saveBtn.disabled = true; // un seul enregistrement, même en cas de double toucher
@@ -1306,6 +1306,7 @@ export function openAddEntry(openClassic) {
 /** `navigateTo` vient d'app.js (qui importe ce module : l'importer ici ferait un cycle). */
 export function initEasyHome({ navigateTo, openDebts = null }) {
   goToView = navigateTo;
+  loadSpeakConfirmationsCache(); // copie du réglage, pour ne préparer la voix que si elle servira
   document.getElementById('easy-home')?.addEventListener('click', (event) => {
     const speakBtn = event.target.closest('#easy-speak-btn');
     if (speakBtn) { speakBalance(); return; }

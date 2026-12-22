@@ -4491,6 +4491,16 @@ Suite directe de l'entrée précédente : la saisie guidée « Je déplace de l'
 
 Vérifié : `test/ledger.test.html` 175/175, `test/features.test.html` 800/800 (anciens tests « même devise seulement » réécrits ; +10 : parcours complet avec taux et récapitulatif, soldes 100 € → 65 600 F CFA, refus sans montant reçu, montant reçu ignoré en même devise, voix) ; dans le navigateur (mobile 375 px), parcours réel jusqu'à « Oui, enregistrer » : soldes EUR 900 / XOF 65 600, détail avec « Reçu : 65 600 F CFA » et boutons de correction absents. **Non vérifié** : l'affichage en anglais, la lecture à voix haute réelle, un vrai téléphone.
 
+### 22 décembre 2026 — La saisie guidée coupait la musique de l'utilisateur (`v227`)
+
+Signalé par l'auteur : en écoutant de la musique, ouvrir la saisie de l'accueil facile l'arrêtait.
+
+- **Cause (diagnostiquée dans le code, PAS vérifiée sur un téléphone)** : `primeSpeech()` (`speech-out.js`) fait « dire » une phrase vide à `speechSynthesis` pour débloquer iOS ; il était appelé à CHAQUE ouverture de `openEasyEntry` et à chaque « Oui, enregistrer » (accueil facile et prêts, `easy-debts.js`), même quand la lecture des confirmations est désactivée (son défaut). Sur Android, toute demande de parole, même vide, fait prendre la priorité audio au système : le lecteur de musique se met en pause et ne reprend pas toujours.
+- **Correctif** : `primeSpeechForConfirmations()` ne prépare la voix que si le réglage `speakConfirmations` est actif. Le réglage est copié en mémoire (`speakConfirmationsOn`) pour être lu SANS `await` dans le geste du clic (obligation iOS) ; la copie est chargée au démarrage (`loadSpeakConfirmationsCache`, dans `initEasyHome`), mise à jour par `isSpeakConfirmationsEnabled`, par la case de Paramètres et par l'onboarding « Très facile ». `primeSpeech()` reste, volontairement, pour les boutons où l'on DEMANDE à entendre (« Écouter », « Mon solde », « Tester la voix », assistant) : eux prennent le son, c'est voulu.
+- **À savoir** : l'onboarding « Très facile — gros boutons et voix » ACTIVE `speakConfirmations` ; quelqu'un qui a choisi ce mode entend (et coupe sa musique avec) la confirmation lue après chaque enregistrement — c'est alors le comportement attendu, à désactiver dans Paramètres > Accueil facile et voix. Le bouton micro (dictée) prend aussi le micro/le son tant qu'il écoute.
+
+Vérifié : `test/features.test.html` 805/805 (+5 : voix non préparée sans le réglage, préparée avec, copie mise à jour) ; dans le navigateur, `speechSynthesis.speak` espionné : 0 appel à l'ouverture de la saisie guidée réglage coupé, 1 appel réglage activé. **Non vérifié** : l'effet réel sur la musique d'un téléphone Android.
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :

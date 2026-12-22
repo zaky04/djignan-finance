@@ -23,7 +23,7 @@ import { escapeHtml, formatDate, localISODate, CURRENCIES, openModal, confirmDia
 import { notifyDataChanged, appState } from '../state.js';
 import { getUiMode, setUiMode } from '../ui-mode.js';
 import { isEasyHomeEnabled, setEasyHome } from '../easy-home.js';
-import { isSpeechSupported, speak, primeSpeech } from '../speech-out.js';
+import { isSpeechSupported, speak, primeSpeech, setSpeakConfirmationsCache } from '../speech-out.js';
 import { isNativeReminderSupported, enableNativeReminders, disableNativeReminders } from '../native-reminders.js';
 import { t, getLanguage, setLanguage } from '../i18n.js';
 
@@ -939,6 +939,7 @@ async function renderEasyHomeSection(container) {
   });
   container.querySelector('#speak-confirmations-toggle').addEventListener('change', async (e) => {
     await setSetting('speakConfirmations', e.target.checked);
+    setSpeakConfirmationsCache(e.target.checked);
     showToast(t('Réglage enregistré.'));
   });
   container.querySelector('#speech-test-btn')?.addEventListener('click', async () => {
