@@ -124,7 +124,7 @@ async function openTontineForm(existing = null) {
         <select name="frequency">
           ${['weekly', 'biweekly', 'monthly'].map((f) => `<option value="${f}" ${(existing?.frequency || 'monthly') === f ? 'selected' : ''}>${frequencyLabel(f)}</option>`).join('')}
         </select></div>
-      <div class="form-row"><label>${tr('Date du premier tour')}</label><input type="date" name="startDate" required value="${existing?.startDate || todayISO()}"></div>
+      <div class="form-row"><label>${tr('Date du premier tour')}</label><input type="date" name="startDate" required value="${escapeHtml(existing?.startDate || todayISO())}"></div>
       <div class="form-row"><label>${tr('Mon portefeuille (cotisations et pot)')}</label><select name="walletId" id="tontine-wallet"></select></div>
       <div class="form-row"><label>${tr('Les autres membres, un par ligne, dans leur ordre de passage (nom ; téléphone facultatif)')}</label>
         <textarea name="others" rows="5" ${locked ? 'readonly' : ''} placeholder="Awa ; +225 07 00 00 00 00&#10;Moussa&#10;Mariam">${escapeHtml(othersText)}</textarea></div>
@@ -141,7 +141,7 @@ async function openTontineForm(existing = null) {
     const matching = wallets.filter((w) => w.currency === currency);
     walletSelect.innerHTML = matching.length
       ? matching.map((w) => `<option value="${escapeHtml(w.id)}" ${w.id === existing?.walletId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`).join('')
-      : `<option value="">${tr('Aucun portefeuille en {currency}', { currency })}</option>`;
+      : `<option value="">${tr('Aucun portefeuille en {currency}', { currency: escapeHtml(currency) })}</option>`;
   };
   refreshWallets();
   modal.el.querySelectorAll('[data-currency-select], [data-currency-other]').forEach((el) => { el.addEventListener('change', refreshWallets); el.addEventListener('input', refreshWallets); });

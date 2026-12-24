@@ -564,6 +564,46 @@ function rowMatchesRequiredFields(store, row) {
   });
 }
 
+/* Types des champs FACULTATIFS d'une sauvegarde : plusieurs sont réécrits dans des formulaires (value="…"), un fichier forgé ne doit pas
+   pouvoir y mettre autre chose qu'une date, un nombre ou un code de devise. Absent, null ou '' restent permis ; un nombre écrit entre
+   guillemets est converti. Sinon le fichier est refusé en entier, comme pour les champs obligatoires. */
+const DATE_FIELDS = ['date', 'startDate', 'dueDate', 'targetDate', 'nextDate', 'unlockDate'];
+const AMOUNT_FIELDS = ['amount', 'targetAmount', 'initialBalance', 'limit', 'principal', 'interestRate', 'interestPart', 'termMonths', 'capitalInvested', 'rateToBase', 'lowBalanceThreshold'];
+const FULL_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/; // ancré : rien après la date
+const UNSAFE_CODE_CHARS = /[<>"'`]/;
+
+const isBlank = (v) => v === undefined || v === null || v === '';
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function checkAmount(obj, field) {
+  const v = obj[field];
+  if (isBlank(v)) return true;
+  const n = typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return false;
+  obj[field] = n;
+  return true;
+}
+
+function checkFieldTypes(row) {
+  return DATE_FIELDS.every((f) => isBlank(row[f]) || (typeof row[f] === 'string' && FULL_DATE.test(row[f])))
+    && AMOUNT_FIELDS.every((f) => checkAmount(row, f))
+    && (isBlank(row.currency) || (typeof row.currency === 'string' && !UNSAFE_CODE_CHARS.test(row.currency)));
+}
+
+/** Les réglages qui contiennent des montants, des dates ou une devise. Les autres sont laissés tels quels ; les éléments qui ne sont pas des
+    objets sont ignorés ici comme à la lecture (sanitizeProjects, loadProvisions). */
+function checkSettingTypes(row) {
+  const items = (list) => (Array.isArray(list) ? list.filter(isObject) : []);
+  switch (row.key) {
+    case 'baseCurrency': return checkFieldTypes({ currency: row.value });
+    case 'eventProvisions': return items(row.value).every(checkFieldTypes);
+    case 'groupProjects': return items(row.value).every((p) => checkFieldTypes(p) && checkAmount(p, 'target') && items(p.contributions).every(checkFieldTypes));
+    case 'budgetAlertThresholds': return !isObject(row.value) || (checkAmount(row.value, 'warn') && checkAmount(row.value, 'danger'));
+    case 'investmentAllocationAlertThreshold': return checkAmount(row, 'value');
+    default: return true;
+  }
+}
+
 /** Importe une sauvegarde. ATOMIQUE : tout est validé d'abord, puis vidage + écriture de TOUS les
     stores dans une seule transaction IndexedDB — soit tout est importé, soit rien ne change. Avant,
     chaque store était vidé puis rempli séparément : une ligne sans identifiant (fichier corrompu ou
@@ -601,7 +641,8 @@ export async function importAllData(data, { merge = false, dryRun = false } = {}
       }
     }
     const cleaned = rows.map(sanitizeImportedRow);
-    if (!cleaned.every((row) => rowMatchesRequiredFields(store, row))) throw new Error('Fichier de sauvegarde invalide.');
+    const checkTypes = store === STORES.SETTINGS ? checkSettingTypes : checkFieldTypes;
+    if (!cleaned.every((row) => rowMatchesRequiredFields(store, row) && checkTypes(row))) throw new Error('Fichier de sauvegarde invalide.');
     plan.push({ store, rows: cleaned });
   }
   if (dryRun) return Object.fromEntries(plan.map((p) => [p.store, p.rows.length]));

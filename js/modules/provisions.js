@@ -170,7 +170,7 @@ async function openProvisionModal(prov = null, baseCurrency) {
       ${prov ? '' : `<div class="form-row"><label>${t('Événement')}</label>
         <div class="preset-chips">${PROVISION_PRESETS.map((p) => `<button type="button" class="link-chip preset-chip" data-preset="${p.key}">${escapeHtml(t(p.name))}</button>`).join('')}</div></div>`}
       <div class="form-row"><label>${t('Nom')}</label><input type="text" name="name" required maxlength="60" value="${escapeHtml(prov?.name || '')}" placeholder="${escapeHtml(t('Ex : Tabaski'))}"></div>
-      <div class="form-row"><label>${t('Montant à prévoir ({currency})', { currency: escapeHtml(baseCurrency) })}</label><input type="number" name="target" required min="0" step="${decimals ? '0.01' : '1'}" value="${prov?.targetAmount ?? ''}"></div>
+      <div class="form-row"><label>${t('Montant à prévoir ({currency})', { currency: escapeHtml(baseCurrency) })}</label><input type="number" name="target" required min="0" step="${decimals ? '0.01' : '1'}" value="${escapeHtml(prov?.targetAmount ?? '')}"></div>
       <div class="form-row"><label>${t("Mois de l'événement")}</label><select name="month">${monthOptions(prov?.eventMonth ?? new Date().getMonth() + 1)}</select>
         <p class="fs-12 c-muted mt-6" id="provision-hint"></p></div>
       <p class="fs-13 c-muted" id="provision-preview"></p>

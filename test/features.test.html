@@ -2809,6 +2809,41 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Revue de sécurité du 24 décembre : types vérifiés à l'import d'une sauvegarde ----------
+{
+  const dbs = await import('../js/db.js');
+  await wipeAllData();
+  const piege = '"><img src=x>';
+  const tontine = { id: 't-s', name: 'Tontine', amount: 1000, currency: 'XOF', startDate: '2026-12-01' };
+  const project = { id: 'p-s', name: 'Voyage', target: 5000, currency: 'XOF', contributions: [{ id: 'k-s', amount: 100, date: '2026-12-02' }] };
+  const provision = { id: 'v-s', name: 'Fête', targetAmount: 3000 };
+  const setting = (key, value) => ({ stores: { [STORES.SETTINGS]: [{ key, value }] } });
+  const store = (name, row) => ({ stores: { [name]: [row] } });
+  const refused = async (data) => dbs.importAllData(data, { dryRun: true }).then(() => false, () => true);
+  eq('import : date de tontine piégée ou suivie d\'autre chose, refusée', [await refused(store(STORES.TONTINES, { ...tontine, startDate: piege })), await refused(store(STORES.TONTINES, { ...tontine, startDate: `2026-12-01${piege}` }))], [true, true]);
+  eq('import : devise contenant du HTML, refusée (tontine, portefeuille, devise principale)', [
+    await refused(store(STORES.TONTINES, { ...tontine, currency: '<b>' })), await refused(store(STORES.WALLETS, { id: 'w-s', name: 'W', currency: '<b>' })), await refused(setting('baseCurrency', '<b>')),
+  ], [true, true, true]);
+  eq('import : montant piégé d\'un projet, d\'une participation ou d\'une provision, refusé', [
+    await refused(setting('groupProjects', [{ ...project, target: piege }])), await refused(setting('groupProjects', [{ ...project, contributions: [{ id: 'k-s', amount: piege }] }])), await refused(setting('eventProvisions', [{ ...provision, targetAmount: piege }])),
+  ], [true, true, true]);
+  eq('import : champs facultatifs d\'un autre store et seuils d\'alerte aussi vérifiés', [
+    await refused(store(STORES.DEBTS, { id: 'd-s', principal: 1, currency: 'XOF', personName: 'A', dueDate: piege })), await refused(store(STORES.SAVINGS_GOALS, { id: 'g-s', name: 'G', targetAmount: {} })), await refused(setting('budgetAlertThresholds', { warn: piege, danger: 90 })),
+  ], [true, true, true]);
+  // Une vraie sauvegarde passe : champs vides permis, date avec heure, montant écrit entre guillemets converti en nombre
+  await dbs.importAllData({ stores: {
+    [STORES.TONTINES]: [tontine],
+    [STORES.DEBTS]: [{ id: 'd-ok', principal: 500, currency: 'XOF', personName: 'Awa', startDate: '2026-12-01T10:00:00.000Z', dueDate: null, termMonths: null, interestRate: '2.5' }],
+    [STORES.SAVINGS_GOALS]: [{ id: 'g-ok', name: 'G', targetAmount: '12000', targetDate: '', currency: 'XOF' }],
+    [STORES.SETTINGS]: [{ key: 'baseCurrency', value: 'XOF' }, { key: 'eventProvisions', value: [provision] }, { key: 'groupProjects', value: [project, null] }, { key: 'budgetAlertThresholds', value: { warn: 70, danger: 90 } }],
+  } });
+  eq('import : une sauvegarde normale passe (vides permis, nombre entre guillemets converti)', [
+    (await dbGetAll(STORES.TONTINES)).length, (await dbGetAll(STORES.DEBTS))[0]?.interestRate, (await dbGetAll(STORES.SAVINGS_GOALS))[0]?.targetAmount,
+  ], [1, 2.5, 12000]);
+  eq('import : un export de l\'app reste restaurable tel quel', await refused(await dbs.exportAllData()), false);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

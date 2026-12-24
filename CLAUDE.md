@@ -4512,6 +4512,12 @@ Revue des 7 commits depuis `6eb5dc4`. Les 5 points :
 
 Tests : `ledger.test.html` 175/175, `features.test.html` 816/816 (+11 ; 9 d'entre eux échouent sur l'ancien code). **Non vérifié** : de vraies photos de tickets, un vrai téléphone.
 
+### 24 décembre 2026 (suite) — Revue de sécurité : échappement et types à l'import (`CACHE_VERSION` `v229`, non commité au moment d'écrire)
+
+Aucune faille haute ou moyenne ; un renforcement. Quatre valeurs pouvant venir d'une sauvegarde importée étaient insérées sans `escapeHtml()` (date et devise d'une tontine, objectif d'un projet collectif, montant d'une provision) : échappées. Et `importAllData` (`db.js`) vérifie maintenant le type des **dates, montants et devises facultatifs** (`checkFieldTypes`, `checkSettingTypes` : projets, provisions, seuils d'alerte, devise principale) : absents ou vides permis, nombre entre guillemets converti, **sinon le fichier est refusé en entier**. Un nouveau champ de date ou de montant doit être ajouté à `DATE_FIELDS` / `AMOUNT_FIELDS`. Les formulaires plus anciens (dettes, budgets, épargne…) restent sans échappement, couverts par ce contrôle pour les imports à venir, pas pour des données déjà en base.
+
+Tests : `ledger.test.html` 175/175, `features.test.html` 822/822 (+6, dont « un export de l'app reste restaurable tel quel »). **Non vérifié** : la restauration d'une vraie sauvegarde ancienne.
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :

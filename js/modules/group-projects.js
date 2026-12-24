@@ -137,7 +137,7 @@ async function openProjectModal(project = null) {
   const modal = openModal(`
     <form id="project-form">
       <div class="form-row"><label>${t('Nom du projet')}</label><input type="text" name="name" required maxlength="60" value="${escapeHtml(project?.name || '')}" placeholder="${escapeHtml(t('Ex : Voyage de papa'))}"></div>
-      <div class="form-row"><label>${t('Montant à réunir')}</label><input type="number" step="0.01" min="0" name="target" required value="${project?.target ?? ''}"></div>
+      <div class="form-row"><label>${t('Montant à réunir')}</label><input type="number" step="0.01" min="0" name="target" required value="${escapeHtml(project?.target ?? '')}"></div>
       ${project ? '' : `<div class="form-row"><label>${t('Devise')}</label>${currencySelectHtml(baseCurrency)}</div>`}
       <p class="fs-12 c-muted mb-12">${project ? '' : t("Une catégorie de dépense exceptionnelle au nom du projet sera créée : vos paiements n'entrent pas dans vos dépenses du mois.")}</p>
       <button type="submit" class="btn btn-primary btn-block">${project ? t('Enregistrer') : t('Créer')}</button>
