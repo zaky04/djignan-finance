@@ -4501,6 +4501,17 @@ Signalé par l'auteur : en écoutant de la musique, ouvrir la saisie de l'accuei
 
 Vérifié : `test/features.test.html` 805/805 (+5 : voix non préparée sans le réglage, préparée avec, copie mise à jour) ; dans le navigateur, `speechSynthesis.speak` espionné : 0 appel à l'ouverture de la saisie guidée réglage coupé, 1 appel réglage activé. **Non vérifié** : l'effet réel sur la musique d'un téléphone Android.
 
+### 24 décembre 2026 — Revue de code : 5 défauts corrigés (`CACHE_VERSION` `v228`, non commité au moment d'écrire)
+
+Revue des 7 commits depuis `6eb5dc4`. Les 5 points :
+- **Ticket F CFA lu 1 000 fois trop petit** (`ocr.js`) : « 12 500,00 » ou « TOTAL:12 500 » donnaient 12 ou 500. Les centimes nuls (« ,00 » / « .00 ») sont ignorés, un deux-points de libellé est permis (une heure reste écartée), et un nombre suivi d'un groupe de milliers n'est plus lu à moitié.
+- **Aidant : « Annuler » refusé après un achat divisé** : `dbWriteBatch` refusait toute suppression. Il applique maintenant la même règle que `dbDelete` (`checkHelperDelete`, `db.js`) : ses propres saisies seulement, lot toujours atomique.
+- **Import CSV entre deux devises** (`backup.js`) : l'export a une 11e colonne **« Devise reçue »**. Les fichiers à 9 ou 10 colonnes restent reconnus ; la devise d'un portefeuille d'arrivée inconnu est alors cherchée sur les autres lignes du fichier, **sinon la ligne est refusée** (avant : portefeuille créé dans la devise de départ).
+- **Saisie classique : « Montant reçu » conservé** quand la devise d'arrivée changeait (`transactions.js`) : vidé dès que le couple de devises change.
+- **Provision reprenant une ancienne catégorie** : `provisionCarryover` (`provisions.js`) efface le **déficit** accumulé avant `startMonthKey` (un surplus reste compté). `computeEnvelopeCarryover` et le mode enveloppe (§5 point 18) sont inchangés.
+
+Tests : `ledger.test.html` 175/175, `features.test.html` 816/816 (+11 ; 9 d'entre eux échouent sur l'ancien code). **Non vérifié** : de vraies photos de tickets, un vrai téléphone.
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :

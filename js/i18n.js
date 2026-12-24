@@ -811,6 +811,7 @@ const EN = {
   'Taux obtenu : 1 {from} = {rate} {to}': 'Rate obtained: 1 {from} = {rate} {to}',
   'Saisissez le montant reçu (supérieur à 0).': 'Enter the amount received (greater than 0).',
   'Reçu : {amount}': 'Received: {amount}',
+  'Devise reçue': 'Received currency',
   'Ce déplacement change de devise : pour corriger les montants ou les portefeuilles, supprimez-le et refaites-le, ou ouvrez-le depuis le menu Transactions.': 'This transfer changes currency: to correct the amounts or the wallets, delete it and enter it again, or open it from the Transactions menu.',
   'Combien arrive sur « {wallet} » ?': 'How much arrives in "{wallet}"?',
   'Vous envoyez {amount}.': 'You are sending {amount}.',

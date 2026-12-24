@@ -122,6 +122,14 @@ async function ensureProvisionCategory(name, look) {
   return { category, ops: [{ store: STORES.CATEGORIES, type: 'add', value: category }] };
 }
 
+/** Ce que la provision a réuni au début de `monthKey` : le report d'enveloppe de sa catégorie, sans le DÉFICIT accumulé avant qu'elle commence
+    (dépenses de mois sans budget sur une catégorie reprise, par exemple celle de la fête de l'an dernier). Un surplus d'avant reste compté. */
+export async function provisionCarryover(prov, monthKey) {
+  const carry = await computeEnvelopeCarryover(prov.categoryId, monthKey);
+  if (!prov.startMonthKey || monthKey <= prov.startMonthKey) return Math.max(0, carry);
+  return carry - Math.min(0, await computeEnvelopeCarryover(prov.categoryId, prov.startMonthKey));
+}
+
 /** Écrit (ou réécrit) les budgets mensuels d'une provision du mois courant jusqu'au mois de l'événement. Les mois
     déjà passés ne sont jamais touchés. Renvoie le nombre de mois et la mensualité. */
 async function writeProvisionBudgets(prov, decimals) {
@@ -131,7 +139,7 @@ async function writeProvisionBudgets(prov, decimals) {
   if (!months) return { months: 0, monthly: 0 };
   // Ce qui est déjà réuni AVANT ce mois (report d'enveloppe) vient en déduction : modifier une provision en cours
   // de route ne repart pas de zéro.
-  const alreadySaved = Math.max(0, await computeEnvelopeCarryover(prov.categoryId, from));
+  const alreadySaved = Math.max(0, await provisionCarryover(prov, from));
   const monthly = monthlyContribution(prov.targetAmount - alreadySaved, months, decimals);
   const all = await dbGetAll(STORES.BUDGETS);
   const ops = [];
@@ -230,7 +238,7 @@ export async function renderProvisionsTab(container) {
   const cards = await Promise.all(list.map(async (prov) => {
     const category = categories.find((c) => c.id === prov.categoryId);
     const look = category ? categoryLook(category) : { icon: 'coins', color: '#4f8a3c' };
-    const available = category ? await computeEnvelopeCarryover(prov.categoryId, nextMonth) : 0;
+    const available = category ? await provisionCarryover(prov, nextMonth) : 0;
     const own = budgets.filter((b) => b.categoryId === prov.categoryId && b.month <= prov.eventMonthKey).sort((a, b) => a.month.localeCompare(b.month));
     const monthly = own.find((b) => b.month >= today)?.limit || own[own.length - 1]?.limit || 0;
     const monthsTotal = own.length || monthsInclusive(prov.startMonthKey || today, prov.eventMonthKey);

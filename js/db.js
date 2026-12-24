@@ -275,12 +275,15 @@ export async function dbAdd(store, value) {
   return value;
 }
 
+/** Règle de suppression de l'aidant (dbDelete et dbWriteBatch). Seule exception : annuler ce QU'IL VIENT de saisir (toast « Annuler »). Rien d'autre. */
+async function checkHelperDelete(store, id) {
+  if (accessRole !== 'helper') return;
+  const own = store === STORES.TRANSACTIONS && (await dbGet(store, id))?.enteredBy === 'helper';
+  if (!own) throw new HelperRestrictedError();
+}
+
 export async function dbDelete(store, id) {
-  if (accessRole === 'helper') {
-    // Seule exception : l'aidant peut annuler ce QU'IL VIENT de saisir (toast « Annuler »). Rien d'autre.
-    const own = store === STORES.TRANSACTIONS && (await dbGet(store, id))?.enteredBy === 'helper';
-    if (!own) throw new HelperRestrictedError();
-  }
+  await checkHelperDelete(store, id);
   const db = await openDatabase();
   await writing(() => reqToPromise(tx(db, store, 'readwrite').objectStore(store).delete(id)));
 }
@@ -322,9 +325,11 @@ export async function dbBulkPut(store, values) {
 export async function dbWriteBatch(operations) {
   if (!operations || !operations.length) return;
   if (accessRole === 'helper') {
-    if (operations.some((op) => op.type === 'delete')) throw new HelperRestrictedError();
     // Vérifié AVANT toute écriture : le lot est atomique, donc un seul refus annule tout (rien n'est à moitié écrit).
-    for (const op of operations) await checkHelperWrite(op.store, op.value, op.type);
+    for (const op of operations) {
+      if (op.type === 'delete') await checkHelperDelete(op.store, op.value); // annuler un achat divisé qu'il vient de saisir
+      else await checkHelperWrite(op.store, op.value, op.type);
+    }
   }
   const storeNames = [...new Set(operations.map((op) => op.store))];
   const db = await openDatabase();

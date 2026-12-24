@@ -50,18 +50,20 @@ export function parseAmountFromText(text, { zeroDecimal = false } = {}) {
   return pool.reduce((max, c) => (c.value > max.value ? c : max), pool[0]).value;
 }
 
-/** Montant entier d'un ticket sans décimales : « 12 500 », « 12.500 », « 12,500 » (milliers) ou « 5000 ». Écarte ce qui touche une date, une heure, un numéro
-    de téléphone ou un pourcentage (voisin de / - : %). Choix, du plus sûr au moins sûr : près d'un mot « total / montant / payer… » ; suivi de la monnaie
-    (F, FCFA, CFA, XOF, XAF) ; écrit avec un séparateur de milliers ; sinon rien (un numéro de ticket nu ne doit jamais passer pour un montant). */
+/** Montant entier d'un ticket sans décimales : « 12 500 », « 12.500 », « 12,500 » (milliers) ou « 5000 », avec ou sans centimes nuls imprimés par la caisse
+    (« 12 500,00 »). Écarte ce qui touche une date, une heure, un numéro de téléphone ou un pourcentage (voisin de / - %, ou « 14:35 » — un deux-points de
+    libellé, « TOTAL:12 500 », est permis). Un nombre suivi d'un groupe de milliers n'est jamais lu à moitié (« 12 » dans « 12 500 »). Choix, du plus sûr au
+    moins sûr : près d'un mot « total / montant / payer… » ; suivi de la monnaie (F, FCFA, CFA, XOF, XAF) ; écrit avec un séparateur de milliers ; sinon rien
+    (un numéro de ticket nu ne doit jamais passer pour un montant). */
 function parseWholeAmountFromText(text) {
-  const pattern = /(?<![\d.,\/:\-])(\d{1,3}(?:[ .,  ]\d{3})+|\d{2,7})(?![\d\/:%\-]|[.,]\d)/g;
+  const pattern = /(?<![\d.,\/\-]|\d:)(\d{1,3}(?:[ .,\u00a0\u202f]\d{3})+|\d{4,7}|\d{2,3}(?![ .,\u00a0\u202f]\d{3}(?!\d)))(?:[.,]00(?!\d))?(?![\d\/:\-]|\s?%|[.,]\d)/g;
   const candidates = [];
   let match;
   while ((match = pattern.exec(text))) {
     const value = Number(match[1].replace(/[^\d]/g, ''));
     if (!(value > 0 && value < 10000000)) continue;
     const before = text.slice(Math.max(0, match.index - 22), match.index).split('\n').pop().toLowerCase();
-    const after = text.slice(match.index + match[1].length, match.index + match[1].length + 7);
+    const after = text.slice(match.index + match[0].length, match.index + match[0].length + 7);
     candidates.push({
       value,
       total: /total|montant|payer|somme|net|d[uû]\b/.test(before),

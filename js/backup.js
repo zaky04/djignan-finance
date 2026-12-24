@@ -373,8 +373,10 @@ export async function exportTransactionsCsv(monthKey = null) {
     lines.push([
       t.date, t.type, t.wallet?.name || '', t.targetWallet?.name || '',
       t.category?.name || '', t.amount, t.wallet?.currency || '', t.note || '', t.reconciled ? tr('Oui') : tr('Non'),
-      // Virement entre deux devises : le montant reçu (devise du portefeuille cible), sinon vide.
+      // Virement entre deux devises : le montant reçu et sa devise (celle du portefeuille cible), sinon vide. Sans la devise, un réimport sur une
+      // base neuve ne saurait pas dans quelle devise créer le portefeuille d'arrivée.
       t.type === 'transfer' && t.targetAmount > 0 ? t.targetAmount : '',
+      t.type === 'transfer' && t.targetAmount > 0 ? t.targetWallet?.currency || '' : '',
     ].map(csvEscape).join(';'));
   }
   const suffix = monthKey || tr('historique-complet');
@@ -455,7 +457,7 @@ function parseCsvLine(line, delimiter = ';') {
 // re-import tout comme un export fait en français, donc la détection compare aux DEUX variantes
 // (FR canonique et EN traduite), jamais à une seule — même principe que RECURRING_NOTE_PREFIXES
 // (ledger.js) et DEBT_CATEGORY_NAME_VARIANTS (debts.js).
-const GEOFINANCE_CSV_HEADER_FR = ['Date', 'Type', 'Portefeuille', 'Vers portefeuille', 'Catégorie', 'Montant', 'Devise', 'Note', 'Pointée', 'Montant reçu'];
+const GEOFINANCE_CSV_HEADER_FR = ['Date', 'Type', 'Portefeuille', 'Vers portefeuille', 'Catégorie', 'Montant', 'Devise', 'Note', 'Pointée', 'Montant reçu', 'Devise reçue'];
 
 function detectDelimiter(headerLine) {
   let best = ';', bestCount = 0;
@@ -477,8 +479,9 @@ export async function analyzeTransactionsCsv(file) {
   const headerCells = parseCsvLine(lines[0], delimiter).map((h) => h.trim());
   const rows = lines.slice(1).map((l) => parseCsvLine(l, delimiter));
   const headerFrEn = GEOFINANCE_CSV_HEADER_FR.map((h) => [h.toLowerCase(), tr(h).toLowerCase()]);
-  // La dernière colonne (« Montant reçu », virements entre deux devises) est facultative : les exports d'avant son ajout (9 colonnes) restent reconnus.
-  const isDjignanFormat = (headerCells.length === headerFrEn.length || headerCells.length === headerFrEn.length - 1)
+  // Les deux dernières colonnes (« Montant reçu », « Devise reçue » : virements entre deux devises) sont facultatives : les exports d'avant leur ajout
+  // (9 ou 10 colonnes) restent reconnus.
+  const isDjignanFormat = headerCells.length >= headerFrEn.length - 2 && headerCells.length <= headerFrEn.length
     && headerCells.every((h, i) => headerFrEn[i].includes(h.toLowerCase()));
   return { format: isDjignanFormat ? 'djignan' : 'generic', headerCells, rows, delimiter };
 }
@@ -535,9 +538,18 @@ export async function importDjignanCsvRows(rows) {
   }
 
   const findWallet = (name) => (name ? wallets.find((x) => x.name.toLowerCase() === name.toLowerCase()) : null);
+  const currencyCode = (value) => (value || '').toString().trim().toUpperCase().slice(0, 3) || null;
+  // Devise de chaque portefeuille d'après les lignes où il est le portefeuille de DÉPART (colonne « Devise ») : sert à créer un portefeuille d'arrivée
+  // inconnu quand le fichier n'a pas de colonne « Devise reçue » (exports précédents).
+  const fileCurrencies = new Map();
+  for (const cols of rows) {
+    const name = (cols[2] || '').toLowerCase();
+    const code = currencyCode(cols[6]);
+    if (name && code && !fileCurrencies.has(name)) fileCurrencies.set(name, code);
+  }
   let skipped = 0, invalid = 0;
   for (const cols of rows) {
-    const [date, type, walletName, targetWalletName, categoryName, amountStr, currency, note, reconciledStr, receivedStr] = cols;
+    const [date, type, walletName, targetWalletName, categoryName, amountStr, currency, note, reconciledStr, receivedStr, receivedCurrencyStr] = cols;
     if (!['income', 'expense', 'transfer'].includes(type)) { invalid++; continue; }
     // Même exigences que la saisie normale : vraie date, montant strictement positif et raisonnable.
     const cleanDate = parseFlexibleDate(date);
@@ -546,7 +558,7 @@ export async function importDjignanCsvRows(rows) {
     // La colonne « Devise » ne doit jamais contredire un portefeuille qui existe déjà (le montant serait lu dans une autre devise), et un déplacement
     // ne peut pas relier deux devises (le même montant brut est appliqué aux deux portefeuilles : l'argent serait créé — le formulaire classique l'interdit
     // aussi). Vérifié AVANT de créer quoi que ce soit, pour qu'une ligne refusée ne laisse pas un portefeuille vide derrière elle. Devise vide = celle du portefeuille.
-    const rowCurrency = (currency || '').toString().trim() ? currency.toString().trim().toUpperCase().slice(0, 3) : null;
+    const rowCurrency = currencyCode(currency);
     const knownWallet = findWallet(walletName);
     const knownTarget = type === 'transfer' ? findWallet(targetWalletName) : null;
     // Exception : un virement entre deux devises qui porte son « Montant reçu » (dernière colonne de l'export) est une vraie opération, pas de l'argent créé.
@@ -554,9 +566,17 @@ export async function importDjignanCsvRows(rows) {
     const hasReceived = receivedAmount > 0 && receivedAmount < MAX_IMPORTED_AMOUNT;
     if (rowCurrency && ((knownWallet && knownWallet.currency !== rowCurrency) || (knownTarget && !hasReceived && knownTarget.currency !== rowCurrency))) { invalid++; continue; }
     if (knownWallet && knownTarget && knownWallet.currency !== knownTarget.currency && !hasReceived) { invalid++; continue; }
+    // Devise du portefeuille d'arrivée : celle de la colonne « Devise reçue », sinon celle que le fichier lui connaît. Avec un montant reçu mais aucune
+    // des deux, on ne devine pas (le portefeuille serait créé dans la devise de départ et recevrait le montant envoyé) : la ligne est refusée.
+    const receivedCurrency = hasReceived ? currencyCode(receivedCurrencyStr) : null;
+    if (knownTarget && receivedCurrency && knownTarget.currency !== receivedCurrency) { invalid++; continue; }
+    const targetCurrency = hasReceived
+      ? knownTarget?.currency || receivedCurrency || fileCurrencies.get((targetWalletName || '').toLowerCase()) || null
+      : currency;
+    if (hasReceived && !targetCurrency) { invalid++; continue; }
     const wallet = findOrCreateWallet(walletName, currency);
     if (!wallet) { invalid++; continue; }
-    const targetWallet = type === 'transfer' ? findOrCreateWallet(targetWalletName, currency) : null;
+    const targetWallet = type === 'transfer' ? findOrCreateWallet(targetWalletName, targetCurrency) : null;
     if (type === 'transfer' && (!targetWallet || targetWallet.id === wallet.id)) { invalid++; continue; }
     const category = findOrCreateCategory(categoryName, type);
     const tx = {

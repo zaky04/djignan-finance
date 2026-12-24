@@ -251,11 +251,16 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     const target = allWallets.find((w) => w.id === targetWalletSelect.value);
     return source && target && source.currency !== target.currency ? target : null;
   }
+  let targetAmountPair = ''; // devises (départ>arrivée) pour lesquelles le montant reçu a été saisi
   function refreshTargetAmountRow() {
     const target = crossCurrencyTarget();
     targetAmountRow.hidden = !target;
     targetAmountInput.required = !!target && !lockedLink;
-    if (!target) { targetAmountInput.value = ''; rateHintEl.textContent = ''; return; }
+    const pair = target ? `${allWallets.find((w) => w.id === walletSelect.value)?.currency}>${target.currency}` : '';
+    // Autre devise au départ ou à l'arrivée : un montant déjà saisi ne veut plus rien dire (65 600 F CFA deviendraient 65 600 $).
+    if (pair !== targetAmountPair) targetAmountInput.value = '';
+    targetAmountPair = pair;
+    if (!target) { rateHintEl.textContent = ''; return; }
     targetCurrencyEl.textContent = target.currency;
     targetAmountInput.placeholder = ZERO_DECIMAL_CURRENCIES.has(target.currency) ? '0' : '0.00';
     refreshRateHint();

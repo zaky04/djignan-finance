@@ -2704,6 +2704,111 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Revue du 24 décembre : ticket F CFA, aidant et achat divisé, import entre devises, montant reçu, provisions ----------
+{
+  const dbr = await import('../js/db.js');
+  const bk = await import('../js/backup.js');
+  const { parseAmountFromText } = await import('../js/ocr.js');
+  const { recordSplitNow, undoRecordedSplit } = await import('../js/quick-templates.js');
+  const { provisionCarryover } = await import('../js/modules/provisions.js');
+  const { openQuickAdd } = await import('../js/modules/transactions.js');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rejects = async (fn) => { try { await fn(); return false; } catch (e) { return e.name === 'HelperRestrictedError'; } };
+
+  // 1. Ticket en F CFA : centimes nuls imprimés et deux-points collé ne divisent plus le montant par mille
+  const z = (txt) => parseAmountFromText(txt, { zeroDecimal: true });
+  eq('ticket (F CFA) : « ,00 » et « .00 » imprimés par la caisse sont ignorés', [
+    z('TOTAL : 12 500,00'), z('NET A PAYER 25 000.00 FCFA'), z('TOTAL 12.500,00 F'), z('TOTAL 12500,00'), z('12 500,00 F CFA'),
+  ], [12500, 25000, 12500, 12500, 12500]);
+  eq('ticket (F CFA) : deux-points collé au libellé', [z('TOTAL:12 500'), z('TOTAL:12500')], [12500, 12500]);
+  eq('ticket (F CFA) : un nombre n\'est jamais lu à moitié, ni une heure ou un taux pris pour un montant', [
+    z('TOTAL 12 500,50'), z('Heure:14:35'), z('TVA 18,00 %'),
+  ], [null, null, null]);
+
+  // 2. L'aidant annule l'achat divisé qu'il vient de saisir, et rien d'autre
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'w-r', name: 'Caisse revue', type: 'cash', currency: 'XOF', initialBalance: 0, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbAdd(STORES.TRANSACTIONS, { id: 'tx-r-owner', type: 'expense', walletId: 'w-r', amount: 50, date: '2026-12-01', createdAt: '2026-12-01T00:00:00.000Z' });
+  dbr.setAccessRole('helper');
+  const split = await recordSplitNow({ type: 'expense', walletId: 'w-r', amount: 1000, date: '2026-12-01' }, [{ categoryId: 'c-a', amount: 400 }, { categoryId: 'c-b', amount: 600 }]);
+  const mixedRefused = await rejects(() => dbr.dbWriteBatch([...split.map((x) => ({ store: STORES.TRANSACTIONS, type: 'delete', value: x.id })), { store: STORES.TRANSACTIONS, type: 'delete', value: 'tx-r-owner' }]));
+  const afterMixed = (await dbGetAll(STORES.TRANSACTIONS)).length;
+  const undone = await undoRecordedSplit(split).then(() => true, () => false);
+  dbr.setAccessRole('owner');
+  eq('aidant : un lot qui touche aussi une opération du propriétaire est refusé en entier', [mixedRefused, afterMixed], [true, 3]);
+  eq('aidant : « Annuler » retire son achat divisé', [undone, (await dbGetAll(STORES.TRANSACTIONS)).map((x) => x.id)], [true, ['tx-r-owner']]);
+
+  // 3. Export puis réimport sur une base neuve : le portefeuille d'arrivée garde sa devise et son montant reçu
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'w-eur', name: 'Banque revue', type: 'bank', currency: 'EUR', initialBalance: 0, archived: false, createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbAdd(STORES.WALLETS, { id: 'w-xof', name: 'Orange revue', type: 'mobile_money', currency: 'XOF', initialBalance: 0, archived: false, createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbAdd(STORES.TRANSACTIONS, { id: 'tx-fx', type: 'transfer', walletId: 'w-eur', targetWalletId: 'w-xof', amount: 100, targetAmount: 65600, date: '2026-12-02', note: 'change', createdAt: '2026-12-02T00:00:00.000Z' });
+  let exported = null;
+  const createUrl = URL.createObjectURL;
+  URL.createObjectURL = (blob) => { exported = blob; return createUrl.call(URL, blob); };
+  try { await bk.exportTransactionsCsv(); } finally { URL.createObjectURL = createUrl; }
+  await wipeAllData();
+  const analysis = await bk.analyzeTransactionsCsv(new File([exported], 'export.csv'));
+  const back = await bk.importDjignanCsvRows(analysis.rows);
+  const newTarget = (await dbGetAll(STORES.WALLETS)).find((w) => w.name === 'Orange revue');
+  eq('import CSV sur base neuve : portefeuille d\'arrivée en XOF, montant reçu gardé', [analysis.format, analysis.headerCells.length, back.imported, newTarget?.currency, (await dbGetAll(STORES.TRANSACTIONS))[0]?.targetAmount], ['djignan', 11, 1, 'XOF', 65600]);
+
+  // Ancien export à 10 colonnes : la devise d'arrivée se lit sur les autres lignes du portefeuille ; inconnue, la ligne est refusée
+  await wipeAllData();
+  const old = await bk.importDjignanCsvRows([
+    ['2026-12-02', 'transfer', 'Banque revue', 'Orange revue', '', '100', 'EUR', '', 'Non', '65600'],
+    ['2026-12-03', 'expense', 'Orange revue', '', '', '500', 'XOF', '', 'Non', ''],
+    ['2026-12-04', 'transfer', 'Banque revue', 'Inconnu revue', '', '100', 'EUR', '', 'Non', '65600'],
+  ]);
+  const oldWallets = (await dbGetAll(STORES.WALLETS)).map((w) => [w.name, w.currency]).sort();
+  eq('import CSV (10 colonnes) : devise d\'arrivée retrouvée dans le fichier, sinon ligne refusée sans créer de portefeuille', [old.imported, old.invalid, oldWallets], [2, 1, [['Banque revue', 'EUR'], ['Orange revue', 'XOF']]]);
+  const conflict = await bk.importDjignanCsvRows([['2026-12-05', 'transfer', 'Banque revue', 'Orange revue', '', '100', 'EUR', '', 'Non', '110', 'USD']]);
+  eq('import CSV : une « Devise reçue » qui contredit le portefeuille existant est refusée', [conflict.imported, conflict.invalid], [0, 1]);
+
+  // 4. Saisie classique : le montant reçu ne survit pas à un changement de devise
+  await wipeAllData();
+  for (const [id, currency] of [['w-q1', 'EUR'], ['w-q2', 'XOF'], ['w-q3', 'USD'], ['w-q4', 'XOF']]) await dbAdd(STORES.WALLETS, { id, name: id, type: 'bank', currency, initialBalance: 0, archived: false, usage: 'current', createdAt: '2026-01-01T00:00:00.000Z' });
+  const page = new DOMParser().parseFromString(await (await fetch('../index.html')).text(), 'text/html');
+  const tpl = document.importNode(page.getElementById('tpl-modal-quick-add'), true);
+  const modalRoot = Object.assign(document.createElement('div'), { id: 'modal-root' });
+  const toasts = Object.assign(document.createElement('div'), { id: 'toast-container' });
+  document.body.append(tpl, modalRoot, toasts);
+  openQuickAdd();
+  await wait(500);
+  const form = modalRoot.querySelector('form');
+  const pick = (name, value) => { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event('change', { bubbles: true })); };
+  modalRoot.querySelector('[data-value="transfer"]').click();
+  pick('walletId', 'w-q1'); pick('targetWalletId', 'w-q2');
+  form.elements.targetAmount.value = '65600';
+  pick('targetWalletId', 'w-q4');
+  const sameCurrency = form.elements.targetAmount.value;
+  pick('targetWalletId', 'w-q3');
+  const otherCurrency = form.elements.targetAmount.value;
+  form.elements.targetAmount.value = '110';
+  pick('walletId', 'w-q2');
+  eq('saisie classique : montant reçu gardé entre deux portefeuilles de même devise, vidé quand la devise d\'arrivée ou de départ change', [sameCurrency, otherCurrency, form.elements.targetAmount.value], ['65600', '', '']);
+  modalRoot.remove(); toasts.remove(); tpl.remove();
+
+  // 5. Provision reprenant une catégorie de l'an dernier : le déficit d'avant ne compte pas, un surplus si
+  await wipeAllData();
+  await setSetting('baseCurrency', 'XOF');
+  await dbAdd(STORES.WALLETS, { id: 'w-p', name: 'Caisse prov', type: 'cash', currency: 'XOF', initialBalance: 0, archived: false });
+  const budget = (id, categoryId, month, limit) => dbAdd(STORES.BUDGETS, { id, categoryId, month, limit });
+  const spend = (id, categoryId, date, amount) => dbAdd(STORES.TRANSACTIONS, { id, type: 'expense', walletId: 'w-p', categoryId, amount, date, note: '', createdAt: '2026-01-01T00:00:00.000Z' });
+  await budget('pb-1', 'c-fete', '2025-06', 30000);
+  await spend('pe-1', 'c-fete', '2025-09-10', 110000); // mois sans budget : déficit de 80 000
+  await budget('pb-2', 'c-fete', '2026-12', 50000);
+  await budget('pb-3', 'c-fete', '2027-01', 50000);
+  await spend('pe-2', 'c-fete', '2027-01-05', 10000);
+  const fete = { categoryId: 'c-fete', startMonthKey: '2026-12' };
+  eq('provision : le déficit d\'avant son début est effacé (début, puis deux mois plus tard)', [await provisionCarryover(fete, '2026-12'), await provisionCarryover(fete, '2027-01'), await provisionCarryover(fete, '2027-02')], [0, 50000, 90000]);
+  await budget('pb-4', 'c-epargne', '2026-10', 20000);
+  await budget('pb-5', 'c-epargne', '2026-12', 50000);
+  const epargne = { categoryId: 'c-epargne', startMonthKey: '2026-12' };
+  eq('provision : un surplus d\'avant son début reste compté', [await provisionCarryover(epargne, '2026-12'), await provisionCarryover(epargne, '2027-01')], [20000, 70000]);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;
