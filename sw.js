@@ -4,7 +4,7 @@
    en arrière-plan (stale-while-revalidate) pour un fonctionnement 100% hors-ligne.
    ========================================================================== */
 
-const CACHE_VERSION = 'v229';
+const CACHE_VERSION = 'v230';
 const CACHE_NAME = `geofinance-${CACHE_VERSION}`;
 // Nom volontairement SANS le préfixe "geofinance-" : le nettoyage de l'activate ci-dessous
 // supprime tout cache "geofinance-*" différent de CACHE_NAME à chaque déploiement (mécanisme de
@@ -25,6 +25,7 @@ const APP_SHELL = [
   './js/ocr.js',
   './js/auth.js',
   './js/state.js',
+  './js/themes.js',
   './js/utils.js',
   './js/icons.js',
   './js/card-actions.js',

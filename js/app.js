@@ -28,6 +28,7 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 import { initCardActions } from './card-actions.js';
 import { initPanels } from './panels.js';
+import { applyTheme, applyPalette, DEFAULT_PALETTE } from './themes.js';
 import { REQUIRE_ACTIVATION_CODE, ACTIVATION_CODE_HASH } from './activation-config.js';
 
 import { renderDashboard, initDashboardModule, DASHBOARD_PANEL_DEFAULTS } from './modules/dashboard.js';
@@ -234,8 +235,11 @@ async function openMoreSheet() {
   });
 }
 
-function applyTheme(theme) {
-  document.body.dataset.theme = theme;
+/** Mode clair / sombre et thème de couleur, relus en base (démarrage, import, restauration). */
+async function loadAppearance() {
+  appState.theme = await getSetting('theme', 'auto');
+  applyTheme(appState.theme);
+  applyPalette(await getSetting('palette', DEFAULT_PALETTE));
 }
 
 function applyPrivacy(hidden) {
@@ -293,6 +297,7 @@ function wireGlobalChrome() {
     // prochain rechargement de page.
     if (scope === 'all') {
       applyOptionalModuleVisibility(); applyUiMode();
+      loadAppearance().then(() => VIEW_RENDERERS[appState.currentView]?.()); // les graphiques relisent les couleurs
       // Une restauration peut avoir changé le réglage de l'accueil facile : on le réapplique avant de redessiner.
       applyEasyHome().then(() => { if (appState.currentView === 'dashboard') renderEasyHome(); });
     }
@@ -1006,8 +1011,7 @@ async function onUnlocked({ role = 'owner' } = {}) {
     wireGlobalChrome();
     initEasyHome({ navigateTo, openDebts: openEasyDebts });
 
-    appState.theme = await getSetting('theme', 'auto');
-    applyTheme(appState.theme);
+    await loadAppearance();
     appState.privacyHidden = await getSetting('privacyHidden', false);
     applyPrivacy(appState.privacyHidden);
     await applyOptionalModuleVisibility();

@@ -2588,4 +2588,20 @@ const EN = {
   'Ce fichier mélange les deux formats : les dates impossibles seront ignorées.': 'This file mixes both formats: impossible dates will be skipped.',
   "Format reconnu d'après le fichier.": 'Format recognised from the file.',
   'Le fichier ne permet pas de trancher : vérifiez ce choix.': 'The file does not settle it: check this choice.',
+
+  /* ---- Apparence : thèmes de couleur ---- */
+  'Apparence': 'Appearance',
+  'Clair ou sombre': 'Light or dark',
+  'Thème de couleur. Le vert (entrées) et le rouge (sorties) gardent le même sens dans tous les thèmes.': 'Colour theme. Green (money in) and red (money out) mean the same in every theme.',
+  "Bleu et crème, l'origine": 'Blue and cream, the original',
+  'Lagune': 'Lagoon',
+  'Bleu-vert, frais': 'Teal, fresh',
+  'Café': 'Coffee',
+  'Brun chaud': 'Warm brown',
+  'Aubergine': 'Plum',
+  'Prune, élégant': 'Deep purple, elegant',
+  'Ardoise': 'Slate',
+  'Gris, discret': 'Grey, understated',
+  'Contraste élevé': 'High contrast',
+  'Lisibilité maximale': 'Easiest to read',
 };

@@ -4518,6 +4518,12 @@ Aucune faille haute ou moyenne ; un renforcement. Quatre valeurs pouvant venir d
 
 Tests : `ledger.test.html` 175/175, `features.test.html` 822/822 (+6, dont « un export de l'app reste restaurable tel quel »). **Non vérifié** : la restauration d'une vraie sauvegarde ancienne.
 
+### 25 décembre 2026 — Six thèmes de couleur au choix (`CACHE_VERSION` `v230`, publié le jour même)
+
+Demandé par l'auteur, pour Djignan seulement. **Paramètres → Apparence** : mode Automatique / Clair / Sombre (même réglage `theme` que le bouton du haut) et thème de couleur (réglage `palette`, inclus dans les sauvegardes) : Djignan (l'origine, par défaut), Lagune, Café, Aubergine, Ardoise, Contraste élevé, chacun en clair et en sombre. `js/themes.js` (nouveau, au précache) pose `data-palette` sur `<body>` et accorde la barre d'état (`theme-color`) au fond affiché ; les couleurs sont dans `styles.css`, section « Thèmes de couleur ». **Ajouter un thème** : `PALETTES` (themes.js), trois blocs CSS (clair, sombre, automatique), ses pastilles `[data-swatch]`, ses deux textes dans `i18n.js`. Vert = entrée et rouge = sortie dans tous les thèmes. Au passage : liens de la carte « Reste à vivre » passés en or (illisibles en clair, déjà avec le bleu d'origine) ; texte des cases cochées de l'accueil facile en `--on-accent` au lieu de blanc.
+
+Tests : `ledger.test.html` 175/175, `features.test.html` 822/822 ; contraste calculé ≥ 4,5:1 sur les paires texte/fond principales des 12 versions ; vu dans le navigateur (ordinateur et format mobile) sur des données de démonstration. **Non vérifié** : un vrai téléphone, l'APK et les installateurs Windows (à recompiler, en copiant aussi `js/themes.js`). GeoFinance (version gratuite) n'a pas les thèmes.
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :

@@ -22,6 +22,7 @@ import { DASHBOARD_PANEL_DEFAULTS, BUDGET_ALERT_THRESHOLD_DEFAULTS } from './das
 import { escapeHtml, formatDate, localISODate, CURRENCIES, openModal, confirmDialog, confirmReplaceAllData, showToast } from '../utils.js';
 import { notifyDataChanged, appState } from '../state.js';
 import { getUiMode, setUiMode } from '../ui-mode.js';
+import { PALETTES, DEFAULT_PALETTE, isPalette, applyPalette, applyTheme } from '../themes.js';
 import { isEasyHomeEnabled, setEasyHome } from '../easy-home.js';
 import { isSpeechSupported, speak, primeSpeech, setSpeakConfirmationsCache } from '../speech-out.js';
 import { isNativeReminderSupported, enableNativeReminders, disableNativeReminders } from '../native-reminders.js';
@@ -841,6 +842,50 @@ async function renderUiModeSection(container) {
   });
 }
 
+/** Apparence : mode clair / sombre (même réglage que le bouton du haut) et thème de couleur (themes.js). */
+async function renderAppearanceSection(container) {
+  if (!container) return;
+  const [mode, stored] = await Promise.all([getSetting('theme', 'auto'), getSetting('palette', DEFAULT_PALETTE)]);
+  const palette = isPalette(stored) ? stored : DEFAULT_PALETTE;
+  const modes = [['auto', t('Automatique')], ['light', t('Clair')], ['dark', t('Sombre')]];
+  container.innerHTML = `
+    <div class="panel mb-16">
+      <div class="panel-header"><h3>${t('Apparence')}</h3></div>
+      <div class="segmented mb-12" role="group" aria-label="${t('Clair ou sombre')}">
+        ${modes.map(([id, label]) => `<button type="button" class="segmented-btn ${mode === id ? 'is-active' : ''}" data-appearance-mode="${id}" aria-pressed="${mode === id}">${label}</button>`).join('')}
+      </div>
+      <p class="fs-13 c-muted mb-12">${t('Thème de couleur. Le vert (entrées) et le rouge (sorties) gardent le même sens dans tous les thèmes.')}</p>
+      <div class="palette-grid">
+        ${PALETTES.map((p) => `
+          <button type="button" class="palette-btn ${palette === p.id ? 'is-active' : ''}" data-palette-choice="${p.id}" aria-pressed="${palette === p.id}">
+            <span class="palette-swatch" data-swatch="${p.id}" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="palette-name">${escapeHtml(t(p.label))}</span>
+            <span class="fs-12 c-muted">${escapeHtml(t(p.hint))}</span>
+          </button>`).join('')}
+      </div>
+    </div>`;
+
+  const select = (selector, chosen) => container.querySelectorAll(selector).forEach((b) => {
+    b.classList.toggle('is-active', b === chosen);
+    b.setAttribute('aria-pressed', String(b === chosen));
+  });
+  container.querySelectorAll('[data-appearance-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      appState.theme = btn.dataset.appearanceMode;
+      applyTheme(appState.theme);
+      select('[data-appearance-mode]', btn);
+      await setSetting('theme', appState.theme);
+    });
+  });
+  container.querySelectorAll('[data-palette-choice]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      applyPalette(btn.dataset.paletteChoice);
+      select('[data-palette-choice]', btn);
+      await setSetting('palette', btn.dataset.paletteChoice);
+    });
+  });
+}
+
 /** Code aidant (auth.js, db.js) : un proche tient le cahier sans pouvoir rien supprimer ni régler. */
 async function renderHelperSection(container) {
   if (!container) return;
@@ -1001,9 +1046,10 @@ export async function renderSettings() {
       </div>`;
     return;
   }
-  container.innerHTML = '<div id="settings-profile"></div><div id="settings-uimode"></div><div id="settings-easy"></div><div id="settings-assistant"></div><div id="settings-security"></div><div id="settings-helper"></div><div id="settings-notifications"></div><div id="settings-native-reminders"></div><div id="settings-install"></div><div id="settings-update"></div><div id="settings-dashboard"></div><div id="settings-features"></div><div id="settings-language"></div><div id="settings-currency"></div><div id="settings-backup-check"></div><div id="settings-backup"></div><div id="settings-cloud-backup"></div><div id="settings-developer"></div>';
+  container.innerHTML = '<div id="settings-profile"></div><div id="settings-uimode"></div><div id="settings-appearance"></div><div id="settings-easy"></div><div id="settings-assistant"></div><div id="settings-security"></div><div id="settings-helper"></div><div id="settings-notifications"></div><div id="settings-native-reminders"></div><div id="settings-install"></div><div id="settings-update"></div><div id="settings-dashboard"></div><div id="settings-features"></div><div id="settings-language"></div><div id="settings-currency"></div><div id="settings-backup-check"></div><div id="settings-backup"></div><div id="settings-cloud-backup"></div><div id="settings-developer"></div>';
   await renderProfileSection(document.getElementById('settings-profile'));
   await renderUiModeSection(document.getElementById('settings-uimode'));
+  await renderAppearanceSection(document.getElementById('settings-appearance'));
   await renderEasyHomeSection(document.getElementById('settings-easy'));
   await renderAssistantSettings(document.getElementById('settings-assistant'));
   await renderSecuritySection(document.getElementById('settings-security'));

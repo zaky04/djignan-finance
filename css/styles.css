@@ -148,6 +148,253 @@ svg { display: block; flex-shrink: 0; }
   }
 }
 
+/* ---------- Thèmes de couleur ----------
+   Choisis dans Paramètres → Apparence (js/themes.js), indépendamment du mode clair / sombre. La palette d'origine
+   « Djignan » est celle de :root ci-dessus. Vert = entrée, rouge = sortie : ces couleurs ne changent pas d'un thème
+   à l'autre (le contraste élevé les fonce ou les éclaircit seulement). La version sombre est écrite deux fois
+   (mode sombre choisi, et mode automatique sur un appareil en sombre), comme ci-dessus. */
+
+body[data-palette="lagune"] {
+  --bg: #f0f4f3;
+  --surface: #fafcfb;
+  --surface-alt: #e7eeec;
+  --border: #d6e0de;
+  --text: #152120;
+  --text-muted: #4f5f5d;
+  --text-faint: #576765;
+  --accent: #0f6e7a;
+  --accent-hover: #0b5962;
+  --accent-soft: #dcedef;
+  --on-accent: #ffffff;
+  --hero-bg: #0c2a30;
+}
+body[data-palette="lagune"][data-theme="dark"] {
+  --bg: #0a1315;
+  --surface: #111d20;
+  --surface-alt: #182629;
+  --border: #223538;
+  --text: #e8f0ef;
+  --text-muted: #a3b8b6;
+  --text-faint: #849b99;
+  --accent: #5ec4cf;
+  --accent-hover: #7ed3dc;
+  --accent-soft: #123338;
+  --on-accent: #06181b;
+  --hero-bg: #123a42;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-palette="lagune"][data-theme="auto"] {
+    --bg: #0a1315;
+    --surface: #111d20;
+    --surface-alt: #182629;
+    --border: #223538;
+    --text: #e8f0ef;
+    --text-muted: #a3b8b6;
+    --text-faint: #849b99;
+    --accent: #5ec4cf;
+    --accent-hover: #7ed3dc;
+    --accent-soft: #123338;
+    --on-accent: #06181b;
+    --hero-bg: #123a42;
+  }
+}
+
+body[data-palette="cafe"] {
+  --bg: #f6f1ea;
+  --surface: #fdfaf6;
+  --surface-alt: #efe7dc;
+  --border: #e2d8cb;
+  --text: #241c17;
+  --text-muted: #62564d;
+  --text-faint: #6b5f56;
+  --accent: #7a4a2e;
+  --accent-hover: #633b24;
+  --accent-soft: #f0e4da;
+  --on-accent: #ffffff;
+  --hero-bg: #2b1d15;
+}
+body[data-palette="cafe"][data-theme="dark"] {
+  --bg: #15100d;
+  --surface: #1f1814;
+  --surface-alt: #29201a;
+  --border: #382c24;
+  --text: #f1eae3;
+  --text-muted: #bcaea2;
+  --text-faint: #9d8e82;
+  --accent: #d9a67e;
+  --accent-hover: #e6bb98;
+  --accent-soft: #3a2a1e;
+  --on-accent: #1f120a;
+  --hero-bg: #3d2a1e;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-palette="cafe"][data-theme="auto"] {
+    --bg: #15100d;
+    --surface: #1f1814;
+    --surface-alt: #29201a;
+    --border: #382c24;
+    --text: #f1eae3;
+    --text-muted: #bcaea2;
+    --text-faint: #9d8e82;
+    --accent: #d9a67e;
+    --accent-hover: #e6bb98;
+    --accent-soft: #3a2a1e;
+    --on-accent: #1f120a;
+    --hero-bg: #3d2a1e;
+  }
+}
+
+body[data-palette="aubergine"] {
+  --bg: #f4f1f5;
+  --surface: #fcfafc;
+  --surface-alt: #ece7ee;
+  --border: #ded7e2;
+  --text: #201a24;
+  --text-muted: #5d5464;
+  --text-faint: #685f6f;
+  --accent: #6a3d7c;
+  --accent-hover: #563165;
+  --accent-soft: #ede3f1;
+  --on-accent: #ffffff;
+  --hero-bg: #271631;
+}
+body[data-palette="aubergine"][data-theme="dark"] {
+  --bg: #120d17;
+  --surface: #1b1422;
+  --surface-alt: #251c2e;
+  --border: #32263d;
+  --text: #eeeaf1;
+  --text-muted: #b3a8bc;
+  --text-faint: #93879d;
+  --accent: #c59ad6;
+  --accent-hover: #d4b3e1;
+  --accent-soft: #322040;
+  --on-accent: #1a0c22;
+  --hero-bg: #38234a;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-palette="aubergine"][data-theme="auto"] {
+    --bg: #120d17;
+    --surface: #1b1422;
+    --surface-alt: #251c2e;
+    --border: #32263d;
+    --text: #eeeaf1;
+    --text-muted: #b3a8bc;
+    --text-faint: #93879d;
+    --accent: #c59ad6;
+    --accent-hover: #d4b3e1;
+    --accent-soft: #322040;
+    --on-accent: #1a0c22;
+    --hero-bg: #38234a;
+  }
+}
+
+body[data-palette="ardoise"] {
+  --bg: #f3f4f5;
+  --surface: #ffffff;
+  --surface-alt: #eaecee;
+  --border: #dcdfe3;
+  --text: #181b20;
+  --text-muted: #555b64;
+  --text-faint: #606670;
+  --accent: #3d4a5c;
+  --accent-hover: #2f3a49;
+  --accent-soft: #e4e7ec;
+  --on-accent: #ffffff;
+  --hero-bg: #171b22;
+}
+body[data-palette="ardoise"][data-theme="dark"] {
+  --bg: #0f1114;
+  --surface: #171a1f;
+  --surface-alt: #20242b;
+  --border: #2b3038;
+  --text: #eceef1;
+  --text-muted: #a9afb9;
+  --text-faint: #8a909b;
+  --accent: #a9b8cc;
+  --accent-hover: #c0cbdb;
+  --accent-soft: #252d38;
+  --on-accent: #10141a;
+  --hero-bg: #262d38;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-palette="ardoise"][data-theme="auto"] {
+    --bg: #0f1114;
+    --surface: #171a1f;
+    --surface-alt: #20242b;
+    --border: #2b3038;
+    --text: #eceef1;
+    --text-muted: #a9afb9;
+    --text-faint: #8a909b;
+    --accent: #a9b8cc;
+    --accent-hover: #c0cbdb;
+    --accent-soft: #252d38;
+    --on-accent: #10141a;
+    --hero-bg: #262d38;
+  }
+}
+
+body[data-palette="contraste"] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-alt: #ececec;
+  --border: #555555;
+  --text: #000000;
+  --text-muted: #222222;
+  --text-faint: #333333;
+  --accent: #003f88;
+  --accent-hover: #002d63;
+  --accent-soft: #dbe7f7;
+  --on-accent: #ffffff;
+  --hero-bg: #000000;
+  --pos: #0b5c2e;
+  --neg: #9c1c10;
+  --warn-text: #4a3000;
+}
+body[data-palette="contraste"][data-theme="dark"] {
+  --bg: #000000;
+  --surface: #000000;
+  --surface-alt: #1c1c1c;
+  --border: #aaaaaa;
+  --text: #ffffff;
+  --text-muted: #e6e6e6;
+  --text-faint: #cfcfcf;
+  --accent: #9ecbff;
+  --accent-hover: #c2deff;
+  --accent-soft: #102a47;
+  --on-accent: #000000;
+  --hero-bg: #1a1a1a;
+  --pos: #6ee7a8;
+  --neg: #ff9d90;
+  --warn-text: #ffd774;
+}
+@media (prefers-color-scheme: dark) {
+  body[data-palette="contraste"][data-theme="auto"] {
+    --bg: #000000;
+    --surface: #000000;
+    --surface-alt: #1c1c1c;
+    --border: #aaaaaa;
+    --text: #ffffff;
+    --text-muted: #e6e6e6;
+    --text-faint: #cfcfcf;
+    --accent: #9ecbff;
+    --accent-hover: #c2deff;
+    --accent-soft: #102a47;
+    --on-accent: #000000;
+    --hero-bg: #1a1a1a;
+    --pos: #6ee7a8;
+    --neg: #ff9d90;
+    --warn-text: #ffd774;
+  }
+}
+
+/* Les teintes des boutons du haut et la carte de tête suivent le thème choisi. */
+body[data-palette] .topbar-actions #search-btn,
+body[data-palette] .topbar-actions #search-btn:hover { background: var(--accent-soft); }
+body[data-palette="contraste"] .hero-card-safe,
+body[data-palette="contraste"] .easy-balance { border: 1px solid var(--border); }
+body[data-palette="contraste"] .easy-save { color: var(--on-accent); }
+
 /* ---------- Privacy mode (masquage des montants) ---------- */
 .amount { font-variant-numeric: tabular-nums; }
 .amount.pos { color: var(--pos); }
@@ -392,6 +639,9 @@ body[data-theme="dark"][data-privacy="hidden"] #privacy-toggle { color: #1b1405;
   background: var(--hero-bg); border-color: transparent;
 }
 .hero-card-safe .hero-card-label { color: var(--gold); }
+/* La carte reste foncée même en mode clair : l'accent du thème y serait illisible. */
+.hero-card-safe .link-btn { color: var(--gold); }
+.hero-card-safe.is-negative .link-btn { color: #f3efe3; }
 .hero-card-safe.is-negative { background: #8f2f26; }
 .hero-card-safe.is-negative .hero-card-label { color: #f3efe3; }
 .hero-card-label { font-size: 13px; color: var(--text-muted); font-weight: 600; }
@@ -489,6 +739,23 @@ body[data-theme="dark"][data-privacy="hidden"] #privacy-toggle { color: #1b1405;
 .segmented { display: flex; background: var(--surface-alt); border-radius: var(--radius-sm); padding: 3px; gap: 2px; }
 .segmented-btn { flex: 1; padding: 8px; border-radius: 6px; font-size: 13px; font-weight: 700; color: var(--text-muted); }
 .segmented-btn.is-active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+
+/* Choix du thème (Paramètres → Apparence). Les pastilles montrent la version claire : fond, carte de tête, accent. */
+.palette-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.palette-btn {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px;
+  border: 2px solid var(--border); border-radius: var(--radius-md);
+}
+.palette-btn.is-active { border-color: var(--accent); background: var(--accent-soft); }
+.palette-name { font-weight: 700; font-size: 14px; }
+.palette-swatch { display: flex; height: 28px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; margin-bottom: 4px; }
+.palette-swatch i { flex: 1; }
+[data-swatch="djignan"] i:nth-child(1) { background: #f4f2ec; } [data-swatch="djignan"] i:nth-child(2) { background: #131a33; } [data-swatch="djignan"] i:nth-child(3) { background: #1f5fa6; }
+[data-swatch="lagune"] i:nth-child(1) { background: #f0f4f3; } [data-swatch="lagune"] i:nth-child(2) { background: #0c2a30; } [data-swatch="lagune"] i:nth-child(3) { background: #0f6e7a; }
+[data-swatch="cafe"] i:nth-child(1) { background: #f6f1ea; } [data-swatch="cafe"] i:nth-child(2) { background: #2b1d15; } [data-swatch="cafe"] i:nth-child(3) { background: #7a4a2e; }
+[data-swatch="aubergine"] i:nth-child(1) { background: #f4f1f5; } [data-swatch="aubergine"] i:nth-child(2) { background: #271631; } [data-swatch="aubergine"] i:nth-child(3) { background: #6a3d7c; }
+[data-swatch="ardoise"] i:nth-child(1) { background: #f3f4f5; } [data-swatch="ardoise"] i:nth-child(2) { background: #171b22; } [data-swatch="ardoise"] i:nth-child(3) { background: #3d4a5c; }
+[data-swatch="contraste"] i:nth-child(1) { background: #ffffff; } [data-swatch="contraste"] i:nth-child(2) { background: #000000; } [data-swatch="contraste"] i:nth-child(3) { background: #003f88; }
 
 .icon-picker { display: flex; flex-wrap: wrap; gap: 6px; }
 .icon-picker-btn {
@@ -1123,7 +1390,7 @@ body[data-easy-home="on"] #panel-recent-transactions { display: none !important;
 .easy-date { margin-top: 12px; }
 .easy-date-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .easy-day { min-height: 52px; padding: 6px 4px; font-size: 15px; font-weight: 700; justify-content: center; text-align: center; line-height: 1.15; white-space: normal; }
-.easy-day.is-on { background: var(--accent, #1f3a8a); color: #fff; border-color: var(--accent, #1f3a8a); }
+.easy-day.is-on { background: var(--accent, #1f3a8a); color: var(--on-accent, #fff); border-color: var(--accent, #1f3a8a); }
 .easy-day-input { width: 100%; margin-top: 8px; font-size: 18px; padding: 12px 14px; }
 /* Note et photo : deux boutons côte à côte (une seule rangée tant qu'on n'en veut pas), la zone ouverte prend toute la largeur. */
 /* Déplacer de l'argent : bouton pleine largeur sous les quatre tuiles de l'accueil, et troisième choix (pleine largeur) du bouton « + ». */
@@ -1143,7 +1410,7 @@ body[data-easy-home="on"] #panel-recent-transactions { display: none !important;
 .easy-tags [hidden] { display: none !important; }
 .easy-tag-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .easy-tag { min-height: 48px; padding: 8px 16px; font-size: 16px; font-weight: 700; border-radius: 24px; justify-content: center; }
-.easy-tag.is-on { background: var(--accent, #1f3a8a); color: #fff; border-color: var(--accent, #1f3a8a); }
+.easy-tag.is-on { background: var(--accent, #1f3a8a); color: var(--on-accent, #fff); border-color: var(--accent, #1f3a8a); }
 .easy-tags .easy-note-row .easy-btn { flex: 0 0 auto; padding: 0 18px; }
 .easy-exceptional { margin-top: 12px; }
 .easy-exceptional .easy-btn { width: 100%; min-height: 56px; padding: 8px 12px; font-size: 16px; line-height: 1.2; white-space: normal; text-align: center; }
