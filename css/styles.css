@@ -488,7 +488,10 @@ body[data-privacy="visible"] #privacy-toggle .icon-eye-closed { display: none; }
   padding: 8px 10px 24px;
   font-weight: 800; font-size: 17px; color: var(--accent);
 }
-.sidebar-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+/* Écran bas (portable, téléphone à l'horizontale) : le menu défile de lui-même, sinon « Paramètres » et « Verrouiller » restaient hors de portée. */
+.sidebar { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.sidebar > * { flex-shrink: 0; }
+.sidebar-nav { display: flex; flex-direction: column; gap: 2px; flex: 1 0 auto; }
 .sidebar-footer { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: 10px; }
 .sidebar-credit {
   display: flex; flex-direction: column; gap: 1px;
@@ -839,6 +842,20 @@ body[data-theme="dark"][data-privacy="hidden"] #privacy-toggle { color: #1b1405;
   .modal-card { border-radius: var(--radius-lg); }
 }
 .modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+/* Saisie express : « Enregistrer » reste à portée en bas de la fenêtre, sans défiler. Les valeurs négatives compensent la marge
+   intérieure de la carte ; fond opaque même avec les thèmes translucides. */
+.qa-foot {
+  position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); z-index: 2;
+  margin: 0 -22px calc(-20px - env(safe-area-inset-bottom)); padding: 10px 22px calc(14px + env(safe-area-inset-bottom));
+  background-color: var(--bg); background-image: linear-gradient(var(--surface), var(--surface)); border-top: 1px solid var(--border);
+}
+.qa-card { scroll-padding-bottom: 84px; }
+/* Écran bas (téléphone à l'horizontale) : fenêtre plus haute et marges resserrées, pour que le montant reste entier au-dessus du bouton. */
+@media (max-height: 500px) {
+  .qa-card { max-height: 96vh; padding-top: 12px; scroll-padding-bottom: 68px; }
+  .qa-card .modal-header { margin-bottom: 6px; }
+  .qa-foot { padding-top: 6px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+}
 .modal-header h3 { font-size: 17px; font-weight: 800; }
 .modal-actions { display: flex; gap: 10px; margin-top: 18px; }
 .modal-actions .btn { flex: 1; }
@@ -921,9 +938,6 @@ body[data-theme="dark"][data-privacy="hidden"] #privacy-toggle { color: #1b1405;
   .summary-grid { grid-template-columns: 1fr 1fr; }
   /* Cibles tactiles agrandies (min. ~40-44px recommandé) et espacement accru
      pour éviter les appuis sur le mauvais bouton. */
-  .card-actions { gap: 6px; }
-  .card-actions .icon-btn { width: 40px; height: 40px; }
-  .tx-row .card-actions .icon-btn { width: 38px; height: 38px; }
 }
 @media (max-width: 480px) {
   .summary-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -931,9 +945,24 @@ body[data-theme="dark"][data-privacy="hidden"] #privacy-toggle { color: #1b1405;
   #quick-add-btn span { display: none; }
 }
 
+/* Petits téléphones : le titre passe sur deux lignes au lieu d'être coupé (« Tableau de b… »). */
+@media (max-width: 400px) {
+  .topbar { padding-left: 12px; padding-right: 12px; }
+  .topbar-actions { gap: 4px; }
+  .topbar .page-title { font-size: 17px; line-height: 1.15; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  /* Tableau de bord plus court : trois opérations récentes (« Voir tout » mène au reste) et des graphiques moins hauts. */
+  #dashboard-recent-transactions > :nth-child(n+4) { display: none; }
+  #dashboard-charts-grid .chart-canvas-wrap { height: 170px; }
+}
+
 /* ---------- Petits utilitaires partagés par les modules ---------- */
 .card-actions { display: flex; gap: 2px; }
 .card-actions .icon-btn { width: 32px; height: 32px; }
+@media (max-width: 900px), (pointer: coarse) {
+  .card-actions { gap: 6px; }
+  .card-actions .icon-btn { width: 40px; height: 40px; }
+  .tx-row .card-actions .icon-btn { width: 38px; height: 38px; }
+}
 .badge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 3px 9px; border-radius: 99px; font-size: 12px; font-weight: 700;
@@ -1182,14 +1211,45 @@ body { font-size: 16px; line-height: 1.45; }
 /* ==========================================================================
    Lot 5 : panneaux repliables, cibles tactiles, état vide actionnable.
    ========================================================================== */
-.panel[data-collapsible] > .panel-header { cursor: pointer; user-select: none; gap: 10px; }
+.panel[data-collapsible] > .panel-header { cursor: pointer; user-select: none; gap: 10px; margin-top: -10px; margin-bottom: 2px; padding: 10px 0; }
 .panel[data-collapsible] > .panel-header h3 { flex: 1; }
 .panel[data-collapsible] > .panel-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .panel-chevron { display: flex; color: var(--text-faint); }
 .panel-chevron svg { transition: transform .15s; }
 .panel[data-collapsed="false"] > .panel-header .panel-chevron svg { transform: rotate(180deg); }
-.panel[data-collapsed="true"] > .panel-header { margin-bottom: 0; }
+.panel[data-collapsed="true"] > .panel-header { margin-bottom: -10px; }
 .panel[data-collapsed="true"] > :not(.panel-header) { display: none !important; }
+
+/* ---------- Paramètres et Outils : chaque rubrique s'ouvre dans sa propre fenêtre (panels.js) ---------- */
+.panel[data-window] > .panel-header { gap: 10px; }
+.panel[data-window] > .panel-header h3 { flex: 1; }
+#tools-content { gap: 0; }
+.view .panel[data-window="closed"] { margin: 0 0 8px !important; padding: 0; }
+.panel[data-window="closed"] > .panel-header { cursor: pointer; user-select: none; margin-bottom: 0; padding: 16px 18px; } /* toute la ligne répond au doigt */
+.panel[data-window="closed"] > .panel-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.panel[data-window="closed"] > :not(.panel-header),
+.panel[data-window="closed"] .panel-close,
+.panel[data-window="open"] .panel-chevron { display: none !important; }
+.panel[data-window="closed"] .panel-chevron svg { transform: rotate(-90deg); }
+/* Sous les confirmations (400), au-dessus de la barre du bas. */
+.window-backdrop { position: fixed; inset: 0; z-index: 380; background: rgba(10, 12, 24, .5); animation: fadeIn .15s ease-out; }
+/* `body .view-root .view` : doit l'emporter sur les habillages de panneau des thèmes. Fond opaque même avec « Verre ». */
+body .view-root .view .panel[data-window="open"],
+body .view-root .view .panel[data-window="open"] > .panel-header { background-color: var(--bg); background-image: linear-gradient(var(--surface), var(--surface)); }
+body .view-root .view .panel[data-window="open"] {
+  position: fixed; z-index: 390; top: auto; left: 0; right: 0; bottom: 0; margin: 0 !important;
+  max-height: 88vh; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 22px calc(20px + env(safe-area-inset-bottom));
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: var(--shadow-lg);
+}
+/* Le titre et la croix restent visibles quand la rubrique est longue. */
+body .view-root .view .panel[data-window="open"] > .panel-header { position: sticky; top: 0; z-index: 2; margin-bottom: 4px; padding: 16px 0 10px; }
+@media (min-width: 640px) {
+  body .view-root .view .panel[data-window="open"] {
+    inset: 0; margin: auto !important; width: min(640px, calc(100vw - 48px)); height: fit-content; max-height: 85vh;
+    border-radius: var(--radius-lg);
+  }
+}
 .empty-action { margin-top: 14px; }
 
 /* Écrans tactiles : zones de toucher d'au moins ~40 px sans changer la mise en page (la zone invisible déborde). */
@@ -1199,6 +1259,9 @@ body { font-size: 16px; line-height: 1.45; }
   input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
   .tx-select { width: 22px !important; height: 22px !important; }
   .segmented-btn { min-height: 40px; }
+  label:has(> input[type="checkbox"]) { min-height: 40px; }
+  .report-links .link-btn { min-height: 40px; }
+  .report-links .link-btn::after { content: none; } /* déjà assez hauts : les zones élargies se chevauchaient */
 }
 
 /* ==========================================================================

@@ -1042,7 +1042,7 @@ export async function renderSettings() {
   // Un aidant (code aidant, auth.js) n'a accès à aucun réglage : on le lui explique au lieu de lui montrer des boutons refusés.
   if (appState.role === 'helper') {
     container.innerHTML = `
-      <div class="panel">
+      <div class="panel" data-inline>
         <div class="panel-header"><h3>${t('Réglages réservés au propriétaire')}</h3></div>
         <p class="fs-14">${t("Vous êtes connecté avec le code aidant : vous pouvez consulter vos comptes et ajouter des opérations. Les réglages, les sauvegardes et les suppressions sont réservés au propriétaire.")}</p>
       </div>`;

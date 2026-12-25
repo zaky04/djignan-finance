@@ -559,7 +559,7 @@
 <!-- ============================================================ -->
 <template id="tpl-modal-quick-add">
   <div class="modal-backdrop" data-modal="quick-add">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="qa-title">
+    <div class="modal-card qa-card" role="dialog" aria-modal="true" aria-labelledby="qa-title">
       <div class="modal-header">
         <h3 id="qa-title" data-i18n="Saisie express">Saisie express</h3>
         <button class="icon-btn modal-close" aria-label="Fermer" data-i18n-aria-label="Fermer">
@@ -652,7 +652,7 @@
           </div>
         </div>
         <button type="button" id="qa-favorite-btn" class="link-btn mb-10" style="display:inline-flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8L12 3.8Z"/></svg><span data-i18n="Garder comme favori">Garder comme favori</span></button>
-        <button type="submit" class="btn btn-primary btn-block" data-i18n="Enregistrer">Enregistrer</button>
+        <div class="qa-foot"><button type="submit" class="btn btn-primary btn-block" data-i18n="Enregistrer">Enregistrer</button></div>
       </form>
     </div>
   </div>

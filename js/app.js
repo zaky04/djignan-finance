@@ -27,7 +27,7 @@ window.addEventListener('unhandledrejection', (event) => {
   showToast(t('Action réservée au propriétaire.'));
 });
 import { initCardActions } from './card-actions.js';
-import { initPanels } from './panels.js';
+import { initPanels, closePanelWindow } from './panels.js';
 import { applyTheme, applyPalette, DEFAULT_PALETTE } from './themes.js';
 import { REQUIRE_ACTIVATION_CODE, ACTIVATION_CODE_HASH } from './activation-config.js';
 
@@ -150,7 +150,7 @@ const backController = createBackController({
   closeTopModal: () => {
     const root = document.getElementById('modal-root');
     const top = root && [...root.children].filter((el) => el.classList.contains('modal-backdrop')).pop();
-    if (!top) return false;
+    if (!top) return closePanelWindow(); // rubrique de Paramètres ou d'Outils ouverte en fenêtre
     const closeBtn = top.querySelector('.modal-close');
     if (closeBtn) closeBtn.click(); else top.click(); // sans croix : un clic sur le fond (fermeture standard des fenêtres)
     return true;
@@ -193,6 +193,7 @@ function navigateTo(view, { fromBack = false } = {}) {
   if (!VIEW_RENDERERS[view]) return;
   if (!fromBack) { backController.visit(appState.currentView, view); armBackTrap(); }
   appState.currentView = view;
+  closePanelWindow();
   const backBtn = document.getElementById('topbar-back');
   if (backBtn) backBtn.hidden = !backController.canGoBack();
 

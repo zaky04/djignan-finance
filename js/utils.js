@@ -326,13 +326,14 @@ let escapeListenerInstalled = false;
 /** Inscrit une fenêtre sur la pile d'Échap et renvoie la fonction qui l'en retire (à appeler dans sa propre `close`). Sert à `openModal`, mais aussi aux
     fenêtres construites à la main (saisie express, recherche, rappel de sauvegarde) : sans ça, un Échap les fermait ET fermait en plus la fenêtre `openModal`
     posée dessous. Les entrées dont l'élément a disparu sans passer par `close()` (retiré par `.remove()`) sont refermées proprement à l'inscription suivante. */
-export function trackEscapableModal(wrap, close) {
+export function trackEscapableModal(wrap, close, scope = () => wrap) {
   for (const stale of [...openModalStack]) if (!stale.wrap.isConnected) stale.close();
-  const entry = { close, wrap };
+  const entry = { close, wrap, scope };
   openModalStack.push(entry);
   if (!escapeListenerInstalled) {
     escapeListenerInstalled = true;
     document.addEventListener('keydown', onEscapeCloseTopModal);
+    document.addEventListener('keydown', keepTabInTopModal);
   }
   return () => { const i = openModalStack.indexOf(entry); if (i !== -1) openModalStack.splice(i, 1); };
 }
@@ -347,6 +348,21 @@ function onEscapeCloseTopModal(e) {
     top.close();
     if (visible) break;
   }
+}
+
+/** Au clavier, Tab et Maj+Tab tournent dans la fenêtre du dessus au lieu de continuer sur la page cachée derrière. */
+function keepTabInTopModal(e) {
+  if (e.key !== 'Tab') return;
+  const top = [...openModalStack].reverse().find((m) => m.wrap.isConnected);
+  const scope = top?.scope();
+  if (!scope?.isConnected) return;
+  const items = [...scope.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')]
+    .filter((el) => !el.disabled && el.tabIndex >= 0 && el.type !== 'hidden' && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+  const edge = e.shiftKey ? items[0] : items[items.length - 1];
+  const enter = e.shiftKey ? items[items.length - 1] : items[0];
+  if (scope.contains(document.activeElement) && document.activeElement !== edge) return;
+  e.preventDefault();
+  enter?.focus();
 }
 
 export function openModal(bodyHtml, { title = '', onClose = null } = {}) {
