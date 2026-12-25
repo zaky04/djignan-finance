@@ -2844,6 +2844,77 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Recherche globale ----------
+{
+  const { foldText, queryTerms, searchItems, collectSearchIndex, openGlobalSearch } = await import('../js/modules/search.js');
+  const dbr = await import('../js/db.js');
+  await wipeAllData();
+  eq('recherche : accents, ligatures et majuscules ignorés', [foldText('Santé ÉPARGNE'), foldText('Cœur')], ['sante epargne', 'coeur']);
+  eq('recherche : un montant écrit avec espaces ou monnaie forme un seul mot', [queryTerms('45 000 F CFA'), queryTerms('12 000 000'), queryTerms('loyer 45 000f'), queryTerms('€ 12,50'), queryTerms('  ')], [['45000'], ['12000000'], ['loyer', '45000'], ['12,50'], []]);
+
+  await setSetting('baseCurrency', 'XOF');
+  await setSetting('tontinesEnabled', true);
+  await dbAdd(STORES.WALLETS, { id: 'w-r', name: 'Orange Money', currency: 'XOF', initialBalance: 0, createdAt: '2026-01-01T00:00:00.000Z' });
+  await dbAdd(STORES.CATEGORIES, { id: 'c-r', name: 'Alimentation', type: 'expense' });
+  await dbAdd(STORES.TRANSACTIONS, { id: 'r-1', type: 'expense', walletId: 'w-r', categoryId: 'c-r', amount: 45000, date: '2026-12-02', note: 'Marché du samedi', tags: ['famille'] });
+  await dbAdd(STORES.TRANSACTIONS, { id: 'r-2', type: 'income', walletId: 'w-r', amount: 120000, date: '2026-12-03', note: 'Salaire', tags: [] });
+  await dbAdd(STORES.DEBTS, { id: 'd-r', type: 'receivable', personName: 'Amadou', principal: 35000, currency: 'XOF', startDate: '2026-12-01', status: 'active' });
+  await dbAdd(STORES.SAVINGS_GOALS, { id: 'g-r', name: 'Fonds d’urgence', currentAmount: 1500, targetAmount: 500000, currency: 'XOF' });
+  await dbAdd(STORES.TONTINES, { id: 't-r', name: 'Cotisation du quartier', amount: 10000, currency: 'XOF', frequency: 'monthly', startDate: '2026-12-01', members: [{ id: 'me', name: 'Moi', isMe: true }, { id: 'f', name: 'Fatou' }, { id: 'k', name: 'Koffi' }], order: ['me', 'f', 'k'], payments: [], pots: [] });
+  let index = await collectSearchIndex();
+  const found = (q, filters) => (searchItems(index, q, filters) || []).map((i) => i.id).sort();
+  eq('recherche : « marche » trouve « Marché »', found('marche'), ['r-1']);
+  eq('recherche : apostrophe droite ou typographique', found("fonds d'urgence"), ['g-r']);
+  eq('recherche : mots dans n\'importe quel ordre, tous exigés', [found('orange marché'), found('famille samedi'), found('marché salaire')], [['r-1'], ['r-1'], []]);
+  eq('recherche : montant exact, avec ou sans espace, point de milliers ou monnaie', [found('45000'), found('45 000'), found('45.000'), found('45 000 F CFA'), found('45'), found('4500')], [['r-1'], ['r-1'], ['r-1'], ['r-1'], [], []]);
+  eq('recherche : montant d\'une dette, d\'une épargne (actuel et visé)', [found('35000'), found('1 500'), found('500 000')], [['d-r'], ['g-r'], ['g-r']]);
+  eq('recherche : 30 000 est le pot de la tontine (3 × 10 000)', found('30000'), ['t-r']);
+  eq('recherche : montant combiné à un mot', [found('marché 45000'), found('salaire 45000')], [['r-1'], []]);
+  eq('recherche : tontine par nom, membre, cotisation et pot', [found('quartier'), found('fatou'), found('10 000'), found('tontine')], [['t-r'], ['t-r'], ['t-r'], ['t-r']]);
+  eq('recherche : « Moi » ne fait pas sortir la tontine', found('moi'), []);
+  eq('recherche : un filtre seul suffit, sur les transactions uniquement', [found('', { txType: 'expense' }), found('', { amountMin: 100000 }), found('', { walletId: 'w-r', dateFrom: '2026-12-03' })], [['r-1'], ['r-2'], ['r-2']]);
+  eq('recherche : ni texte ni filtre → aide (rien à lister)', [searchItems(index, '   ', {}), searchItems(index, '', { walletId: null, amountMin: null })], [null, null]);
+  await setSetting('tontinesEnabled', false);
+  eq('recherche : module Tontines désactivé → aucune tontine', (await collectSearchIndex()).filter((i) => i.type === 'tontine').length, 0);
+  await setSetting('tontinesEnabled', true);
+
+  // Liste longue : le portefeuille reste en tête, la suite est annoncée et accessible
+  for (let i = 0; i < 95; i++) await dbAdd(STORES.TRANSACTIONS, { id: `r-v${i}`, type: 'expense', walletId: 'w-r', amount: 7, date: '2026-11-01', note: 'volume', tags: [] });
+  const modalRoot = document.getElementById('modal-root') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'modal-root' }));
+  const pause = (ms = 500) => new Promise((r) => setTimeout(r, ms));
+  openGlobalSearch();
+  await pause();
+  const box = modalRoot.querySelector('.modal-backdrop[data-modal="search"]');
+  const input = box.querySelector('#search-input');
+  const type = async (value) => { input.value = value; input.dispatchEvent(new Event('input')); await pause(); };
+  const rows = () => [...box.querySelectorAll('.search-result-title')].map((e) => e.textContent);
+  const more = () => box.querySelector('.search-more');
+  await type('orange');
+  eq('recherche : 40 résultats, portefeuille en premier, total annoncé', [rows().length, rows()[0], /40.*98/.test(more()?.textContent || '')], [40, 'Orange Money', true]);
+  more().click();
+  eq('recherche : « Afficher plus » ajoute la suite', rows().length, 80);
+  more().click();
+  eq('recherche : tout est affiché, le bouton disparaît', [rows().length, more()], [98, null]);
+  await type('orange money');
+  eq('recherche : une nouvelle recherche repart de 40', rows().length, 40);
+  await type('');
+  const typeSelect = box.querySelector('#search-filter-type');
+  typeSelect.value = 'income'; typeSelect.dispatchEvent(new Event('change'));
+  await pause();
+  eq('recherche : filtre « Recettes » sans texte, à l\'écran', rows().length, 1);
+  typeSelect.value = ''; typeSelect.dispatchEvent(new Event('change'));
+  await pause();
+  ok('recherche : sans texte ni filtre, l\'aide revient', !!box.querySelector('.search-example'));
+  await type('cotisation');
+  box.querySelector('.search-result').click();
+  await pause();
+  const sheet = [...document.querySelectorAll('.modal-backdrop')].find((m) => m.dataset.modal !== 'search' && m.textContent.includes('Cotisation du quartier'));
+  ok('recherche : toucher une tontine ouvre sa fiche', !!sheet && !!sheet.querySelector('#tontine-next'));
+  sheet?.querySelector('.modal-close')?.click();
+  box.querySelector('.modal-close').click();
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

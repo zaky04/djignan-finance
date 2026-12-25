@@ -2,8 +2,8 @@
    Djignan Financial System — Recherche globale
    Cherche en mémoire (jeu de données personnel, donc petit) parmi
    transactions, portefeuilles, dettes/créances, objectifs d'épargne,
-   investissements, comptes gardés et dépenses partagées. Ouverture via
-   l'icône loupe ou Ctrl/Cmd+K.
+   investissements, comptes gardés, dépenses partagées et tontines, par mots
+   ou par montant. Ouverture via l'icône loupe ou Ctrl/Cmd+K.
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting } from '../db.js';
@@ -12,7 +12,8 @@ import { formatCurrency, formatDate, escapeHtml, debounce, trackEscapableModal }
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
 // collectSearchIndex() — même piège documenté dans dashboard.js/transactions.js/debts.js/tools.js/
 // reports-extras.js.
-import { isQuestion, askLocally } from '../nl-query.js';
+import { isQuestion, askLocally, normalizeText } from '../nl-query.js';
+import { parseAmountToken } from '../mobile-money-parser.js';
 import { t as tr } from '../i18n.js';
 import { bus, EVENTS } from '../state.js';
 // Un résultat s'ouvre directement dans le formulaire de modification de son module (la modale de
@@ -23,7 +24,11 @@ import { openDebtModal } from './debts.js';
 import { openGoalModal } from './savings.js';
 import { openInvestmentModal } from './investments.js';
 import { openAccountModal } from './kept-accounts.js';
+import { openTontineDetail, potAmount } from './tontines.js';
 import { icon as svgIcon } from '../icons.js';
+
+/** Nombre de résultats affichés d'un coup ; le bouton « Afficher plus » ajoute la suite. */
+const PAGE_SIZE = 40;
 
 // Valeurs traduites à l'usage via tr(...) (voir resultRowHtml ci-dessous), jamais ici — mêmes
 // conventions que ASSET_CLASSES (investments.js) : les clés sont des identifiants internes de type,
@@ -37,19 +42,73 @@ const TYPE_LABELS = {
   investment: 'Investissement',
   keptAccount: 'Compte gardé',
   sharedExpense: 'Dépense partagée',
+  tontine: 'Tontine',
 };
 
 function goToView(view) {
   document.querySelector(`[data-view-target="${view}"]`)?.click();
 }
 
-function norm(s) {
-  return (s || '').toString().toLowerCase();
+/* ---------- Correspondance (pure, testée) ---------- */
+
+/** Texte comparable : minuscules, sans accents ni ligatures (« marche » trouve « Marché »), et milliers
+    recollés (« 45 000 » = « 45000 »). Appliqué à la recherche ET à ce qui est cherché. */
+export function foldText(value) {
+  return normalizeText(value).replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/(\d) (?=\d{3}(?!\d))/g, '$1');
 }
 
-async function collectSearchIndex() {
-  const keptAccountsEnabled = await getSetting('keptAccountsEnabled', false);
-  const [transactions, wallets, debts, savingsGoals, investments, sharedExpenses, participants, keptAccounts] = await Promise.all([
+/** Découpe la recherche en mots, tous exigés, dans n'importe quel ordre. La monnaie écrite autour
+    d'un montant (« 45 000 F CFA », « 12 € ») est retirée. */
+export function queryTerms(query) {
+  return foldText(query)
+    .replace(/(\d) ?(?:f ?cfa|cfa|f|€|\$)(?![a-z0-9])/g, '$1')
+    .replace(/(^| )[€$] ?(?=\d)/g, '$1')
+    .split(' ')
+    .filter(Boolean);
+}
+
+/** Chaque mot doit se trouver dans le texte de l'élément, ou être exactement l'un de ses montants. */
+function matchesTerms(item, terms) {
+  const text = foldText(item.haystack);
+  return terms.every((term) => {
+    if (text.includes(term)) return true;
+    const amount = parseAmountToken(term);
+    return amount !== null && (item.amounts || []).some((a) => Math.abs(Math.abs(Number(a)) - amount) < 0.005);
+  });
+}
+
+/** Les filtres avancés n'ont de sens que pour une transaction (portefeuille, catégorie, type, montant,
+    date) : dès qu'un seul est actif, les autres résultats sont exclus, comme annoncé à l'écran
+    (« S'applique aux transactions uniquement »). */
+function passesFilters(item, f) {
+  if (item.type !== 'transaction') return false;
+  if (f.walletId && item.walletId !== f.walletId) return false;
+  if (f.categoryId && item.categoryId !== f.categoryId) return false;
+  if (f.txType && item.txType !== f.txType) return false;
+  if (f.amountMin != null && item.amountValue < f.amountMin) return false;
+  if (f.amountMax != null && item.amountValue > f.amountMax) return false;
+  if (f.dateFrom && item.dateValue < f.dateFrom) return false;
+  if (f.dateTo && item.dateValue > f.dateTo) return false;
+  return true;
+}
+
+/** Résultats pour un texte et/ou des filtres ; `null` quand rien n'est demandé (on montre alors l'aide).
+    Un filtre seul suffit : « Dépenses » sans aucun mot liste toutes les dépenses. */
+export function searchItems(items, query, filters = {}) {
+  const terms = queryTerms(query);
+  const filtering = Object.values(filters).some((v) => v !== null && v !== undefined && v !== '');
+  if (!terms.length && !filtering) return null;
+  return items.filter((item) => matchesTerms(item, terms) && (!filtering || passesFilters(item, filters)));
+}
+
+/* ---------- Index ---------- */
+
+export async function collectSearchIndex() {
+  const [keptAccountsEnabled, tontinesEnabled] = await Promise.all([
+    getSetting('keptAccountsEnabled', false),
+    getSetting('tontinesEnabled', false),
+  ]);
+  const [transactions, wallets, debts, savingsGoals, investments, sharedExpenses, participants, keptAccounts, tontines] = await Promise.all([
     // Pas de limit : un plafond silencieux (500 auparavant) rendait les transactions plus
     // anciennes introuvables sans que rien ne le signale — un utilisateur de plusieurs années
     // (des milliers de transactions, voir le jeu de test de performance dans CLAUDE.md §6, 14 août)
@@ -62,25 +121,13 @@ async function collectSearchIndex() {
     dbGetAll(STORES.SHARED_EXPENSES),
     dbGetAll(STORES.PARTICIPANTS),
     keptAccountsEnabled ? dbGetAll(STORES.KEPT_ACCOUNTS) : Promise.resolve([]),
+    tontinesEnabled ? dbGetAll(STORES.TONTINES) : Promise.resolve([]),
   ]);
 
   const items = [];
 
-  for (const t of transactions) {
-    items.push({
-      type: 'transaction', store: STORES.TRANSACTIONS, id: t.id,
-      haystack: `${t.note || ''} ${t.category?.name || ''} ${t.wallet?.name || ''} ${(t.tags || []).join(' ')}`,
-      title: t.category?.name || t.note || tr('Transaction'),
-      sub: `${t.wallet?.name || ''} · ${formatDate(t.date)}${t.note ? ' · ' + t.note : ''}${t.tags?.length ? ' · #' + t.tags.join(' #') : ''}`,
-      amount: formatCurrency(t.amount, t.wallet?.currency || 'EUR'),
-      amountValue: Number(t.amount) || 0,
-      dateValue: t.date || '',
-      walletId: t.walletId || null,
-      categoryId: t.categoryId || null,
-      txType: t.type,
-      view: 'transactions',
-    });
-  }
+  // Les transactions sont ajoutées EN DERNIER : elles sont des milliers, et le nom d'un portefeuille
+  // figure dans chacune — placées en tête, elles repoussaient le portefeuille hors des premiers résultats.
   for (const w of wallets.filter((w) => !w.archived)) {
     items.push({
       type: 'wallet', store: STORES.WALLETS, id: w.id,
@@ -96,6 +143,7 @@ async function collectSearchIndex() {
       haystack: `${d.personName} ${d.note || ''}`,
       title: d.personName,
       sub: formatCurrency(d.principal, d.currency),
+      amounts: [d.principal],
       view: 'debts',
     });
   }
@@ -105,6 +153,7 @@ async function collectSearchIndex() {
       haystack: g.name,
       title: g.name,
       sub: `${formatCurrency(g.currentAmount, g.currency)} / ${formatCurrency(g.targetAmount, g.currency)}`,
+      amounts: [g.currentAmount, g.targetAmount],
       view: 'savings',
     });
   }
@@ -114,6 +163,7 @@ async function collectSearchIndex() {
       haystack: inv.name,
       title: inv.name,
       sub: formatCurrency(inv.capitalInvested, inv.currency),
+      amounts: [inv.capitalInvested],
       view: 'investments',
     });
   }
@@ -134,7 +184,36 @@ async function collectSearchIndex() {
       title: exp.description,
       sub: tr('Payé par {payer} · {date}', { payer: payer?.name || '?', date: formatDate(exp.date) }),
       amount: formatCurrency(exp.amount, exp.currency),
+      amounts: [exp.amount],
       view: 'shared',
+    });
+  }
+  for (const tontine of tontines) {
+    const members = tontine.members || [];
+    items.push({
+      type: 'tontine', store: STORES.TONTINES, id: tontine.id,
+      haystack: `${tontine.name} tontine ${members.filter((m) => !m.isMe).map((m) => m.name).join(' ')}`,
+      title: tontine.name,
+      sub: tr('{n} membres', { n: members.length }),
+      amount: formatCurrency(tontine.amount, tontine.currency),
+      amounts: members.length ? [tontine.amount, potAmount(tontine)] : [tontine.amount], // cotisation et pot
+      view: 'tontines',
+    });
+  }
+  for (const t of transactions) {
+    items.push({
+      type: 'transaction', store: STORES.TRANSACTIONS, id: t.id,
+      haystack: `${t.note || ''} ${t.category?.name || ''} ${t.wallet?.name || ''} ${(t.tags || []).join(' ')}`,
+      title: t.category?.name || t.note || tr('Transaction'),
+      sub: `${t.wallet?.name || ''} · ${formatDate(t.date)}${t.note ? ' · ' + t.note : ''}${t.tags?.length ? ' · #' + t.tags.join(' #') : ''}`,
+      amount: formatCurrency(t.amount, t.wallet?.currency || 'EUR'),
+      amounts: [t.amount, t.targetAmount].filter((a) => a != null), // envoyé, et reçu pour un virement entre devises
+      amountValue: Number(t.amount) || 0,
+      dateValue: t.date || '',
+      walletId: t.walletId || null,
+      categoryId: t.categoryId || null,
+      txType: t.type,
+      view: 'transactions',
     });
   }
 
@@ -152,12 +231,13 @@ const EDITORS = {
   savings: (rec) => openGoalModal(rec),
   investment: (rec) => openInvestmentModal(rec),
   keptAccount: (rec) => openAccountModal(rec),
+  tontine: (rec) => openTontineDetail(rec.id), // la fiche du tour en cours, comme sa carte
 };
 
 function resultRowHtml(item, i) {
   return `
     <div class="search-result-row">
-      <button type="button" class="search-result" data-index="${i}" title="${escapeHtml(tr(EDITORS[item.type] ? 'Modifier' : 'Ouvrir dans son écran'))}">
+      <button type="button" class="search-result" data-index="${i}" title="${escapeHtml(tr(item.type === 'tontine' ? 'Ouvrir la fiche' : EDITORS[item.type] ? 'Modifier' : 'Ouvrir dans son écran'))}">
         <span class="badge badge-accent search-result-badge">${tr(TYPE_LABELS[item.type])}</span>
         <span class="search-result-body">
           <span class="search-result-title">${escapeHtml(item.title)}</span>
@@ -176,7 +256,7 @@ function resultRowHtml(item, i) {
 const EXAMPLE_QUESTIONS = ['Combien ai-je dépensé ce mois ?', 'Qui me doit de l\'argent ?', 'Quel est mon solde ?', 'Ma plus grosse dépense ce mois ?'];
 function searchHelpHtml() {
   return `<div class="empty-state">
-    <p style="margin:0 0 10px;">${tr("Tapez pour rechercher parmi vos transactions, portefeuilles, dettes, objectifs d'épargne, investissements, comptes gardés et dépenses partagées.")}</p>
+    <p style="margin:0 0 10px;">${tr("Tapez un mot ou un montant pour rechercher parmi vos transactions, portefeuilles, dettes, objectifs d'épargne, investissements, comptes gardés, dépenses partagées et tontines.")}</p>
     <p style="margin:0 0 8px;" class="fw-600">${tr('Ou posez une question :')}</p>
     <div class="qa-chips" style="justify-content:center;">${EXAMPLE_QUESTIONS.map((q) => `<button type="button" class="qa-chip search-example">${escapeHtml(tr(q))}</button>`).join('')}</div>
   </div>`;
@@ -244,6 +324,7 @@ export function openGlobalSearch() {
   const dateToEl = backdrop.querySelector('#search-date-to');
   let index = null;
   let shown = []; // résultats actuellement affichés (l'attribut data-index y renvoie)
+  let limit = PAGE_SIZE;
 
   backdrop.querySelector('#search-filters-toggle').addEventListener('click', () => {
     filtersBar.hidden = !filtersBar.hidden;
@@ -256,28 +337,15 @@ export function openGlobalSearch() {
       + categories.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
   });
 
-  function passesAdvancedFilters(item) {
-    const walletId = walletEl.value || null;
-    const categoryId = categoryEl.value || null;
-    const txType = typeEl.value || null;
-    const amountMin = amountMinEl.value !== '' ? parseFloat(amountMinEl.value) : null;
-    const amountMax = amountMaxEl.value !== '' ? parseFloat(amountMaxEl.value) : null;
-    const dateFrom = dateFromEl.value || null;
-    const dateTo = dateToEl.value || null;
-    if (!walletId && !categoryId && !txType && amountMin == null && amountMax == null && !dateFrom && !dateTo) return true;
-    // Ces filtres n'ont de sens que pour une transaction (portefeuille/catégorie/type/montant/date) —
-    // dès qu'un seul est actif, les autres types de résultats (portefeuille, dette, épargne...) sont
-    // exclus, comme déjà indiqué à l'utilisateur ("S'applique aux transactions uniquement").
-    if (item.type !== 'transaction') return false;
-    if (walletId && item.walletId !== walletId) return false;
-    if (categoryId && item.categoryId !== categoryId) return false;
-    if (txType && item.txType !== txType) return false;
-    if (amountMin != null && item.amountValue < amountMin) return false;
-    if (amountMax != null && item.amountValue > amountMax) return false;
-    if (dateFrom && item.dateValue < dateFrom) return false;
-    if (dateTo && item.dateValue > dateTo) return false;
-    return true;
-  }
+  const currentFilters = () => ({
+    walletId: walletEl.value || null,
+    categoryId: categoryEl.value || null,
+    txType: typeEl.value || null,
+    amountMin: amountMinEl.value !== '' ? parseFloat(amountMinEl.value) : null,
+    amountMax: amountMaxEl.value !== '' ? parseFloat(amountMaxEl.value) : null,
+    dateFrom: dateFromEl.value || null,
+    dateTo: dateToEl.value || null,
+  });
 
   // Question en langage naturel (« combien j'ai dépensé en taxi en septembre ? ») : réponse calculée en
   // local au-dessus des résultats de recherche. Silencieuse si la question n'est pas comprise.
@@ -295,28 +363,40 @@ export function openGlobalSearch() {
       + (answer.lines?.length ? `<ul class="search-answer-lines">${answer.lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : '');
   }
 
-  const runSearch = debounce(() => {
-    showAnswer();
-    const q = norm(input.value).trim();
-    if (!q) {
+  function renderResults() {
+    // L'index (collectSearchIndex(), plusieurs lectures IndexedDB) peut encore être en cours de
+    // chargement si l'utilisateur tape très vite juste après l'ouverture (Ctrl/Cmd+K) : le .then() qui
+    // peuple index relance runSearch() une fois prêt, donc la requête déjà tapée n'est pas perdue.
+    const matches = searchItems(index || [], input.value, currentFilters());
+    if (matches === null) {
+      shown = [];
       resultsEl.innerHTML = searchHelpHtml();
       return;
     }
-    // L'index (collectSearchIndex(), plusieurs lectures IndexedDB) peut encore être en cours de
-    // chargement si l'utilisateur tape très vite juste après l'ouverture (Ctrl/Cmd+K) — sans cette
-    // garde, index.filter() plantait avec un TypeError (index encore null). Le .then() qui peuple
-    // index relance runSearch() une fois prêt, donc la requête déjà tapée n'est pas perdue.
     if (!index) return;
-    shown = index.filter((it) => norm(it.haystack).includes(q) && passesAdvancedFilters(it)).slice(0, 40);
+    shown = matches.slice(0, limit);
+    // Jamais de liste coupée sans le dire : le bouton annonce combien il en reste.
+    const more = matches.length > shown.length
+      ? `<button type="button" class="btn btn-ghost btn-block search-more">${tr('Afficher plus ({shown} sur {total} résultats)', { shown: shown.length, total: matches.length })}</button>`
+      : '';
     resultsEl.innerHTML = shown.length
-      ? shown.map(resultRowHtml).join('')
+      ? shown.map(resultRowHtml).join('') + more
       : `<div class="empty-state">${tr('Aucun résultat.')}</div>`;
+  }
+
+  const runSearch = debounce(() => {
+    showAnswer();
+    renderResults();
   }, 120);
 
-  input.addEventListener('input', runSearch);
-  [walletEl, categoryEl, typeEl].forEach((el) => el.addEventListener('change', runSearch));
-  [amountMinEl, amountMaxEl, dateFromEl, dateToEl].forEach((el) => el.addEventListener('input', runSearch));
+  // Une recherche ou un filtre différent repart du début de la liste (une simple mise à jour des
+  // données, elle, garde les résultats déjà dépliés).
+  const onCriteriaChange = () => { limit = PAGE_SIZE; runSearch(); };
+  input.addEventListener('input', onCriteriaChange);
+  [walletEl, categoryEl, typeEl].forEach((el) => el.addEventListener('change', onCriteriaChange));
+  [amountMinEl, amountMaxEl, dateFromEl, dateToEl].forEach((el) => el.addEventListener('input', onCriteriaChange));
   resultsEl.addEventListener('click', async (e) => {
+    if (e.target.closest('.search-more')) { limit += PAGE_SIZE; renderResults(); return; }
     const example = e.target.closest('.search-example');
     if (example) { input.value = example.textContent; input.dispatchEvent(new Event('input')); input.focus(); return; }
     const go = e.target.closest('.search-result-go');

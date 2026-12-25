@@ -185,7 +185,7 @@ async function openTontineForm(existing = null) {
 }
 
 /* ---------- Fiche d'un tour ---------- */
-async function openTontineDetail(tontineId, roundIndex = null) {
+export async function openTontineDetail(tontineId, roundIndex = null) {
   const tontine = (await dbGetAll(STORES.TONTINES)).find((x) => x.id === tontineId);
   if (!tontine) return;
   const total = tontine.members.length;

@@ -1529,8 +1529,11 @@ const EN = {
   'Du': 'From',
   'Au': 'To',
   "S'applique aux transactions uniquement": 'Applies to transactions only',
-  "Tapez pour rechercher parmi vos transactions, portefeuilles, dettes, objectifs d'épargne, investissements, comptes gardés et dépenses partagées.":
-    'Type to search among your transactions, wallets, debts, savings goals, investments, managed accounts, and shared expenses.',
+  "Tapez un mot ou un montant pour rechercher parmi vos transactions, portefeuilles, dettes, objectifs d'épargne, investissements, comptes gardés, dépenses partagées et tontines.":
+    'Type a word or an amount to search among your transactions, wallets, debts, savings goals, investments, managed accounts, shared expenses, and tontines.',
+  'Afficher plus ({shown} sur {total} résultats)': 'Show more ({shown} of {total} results)',
+  '{n} membres': '{n} members',
+  'Ouvrir la fiche': 'Open the sheet',
   'Aucun résultat.': 'No results.',
   'Pour confirmer, recopiez exactement ce texte :': 'To confirm, type this text exactly:',
   'Code PIN': 'PIN code',
