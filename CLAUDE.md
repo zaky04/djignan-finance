@@ -4538,6 +4538,10 @@ Demandé par l'auteur pour faciliter la navigation. Les deux écrans n'affichent
 
 **Les cinq points de navigation corrigés (25 décembre, même `v232`, publié le jour même).** (1) `.sidebar` défile. (2) `.qa-foot` : « Enregistrer » collé en bas de la saisie express. (3) Tab/Maj+Tab restent dans la fenêtre du dessus (`trackEscapableModal(wrap, close, scope)`, `utils.js`). (4) boutons de carte à 40 px (une règle écrite après les écrasait), titres repliables et lignes à case à cocher agrandis — **correction de l'analyse** : les `.link-btn` avaient déjà une zone élargie au doigt (`::after`), ils n'étaient pas trop petits ; seuls les exports CSV se chevauchaient. (5) sous 400 px : titres sur deux lignes, tableau de bord raccourci (6,4 → 4,9 écrans à 320 px : deux blocs repliés, trois opérations récentes). Vérifié en Edge sans fenêtre ; **non vérifié** sur appareil réel, Safari/iOS, clavier virtuel.
 
+### 25 décembre 2026 (suite) — Paramètres et Outils en tuiles (`CACHE_VERSION` `v233`, publié le jour même)
+
+Retour de l'auteur sur `v232` : la liste de rubriques n'était « pas pratique ». Les deux écrans sont maintenant une grille de tuiles (icône + nom court), 3 colonnes sur téléphone ; la fenêtre ouverte est inchangée. Table `TILES` dans `panels.js` (clé = id du conteneur `settings-*` ou du panneau `tool-*`) : **toute nouvelle rubrique doit y être ajoutée**, sinon elle a l'icône « étiquette » et son titre entier. `#settings-content > div` est en `display: contents` ; `.tile-hole` garde la place de la tuile ouverte. Essais : chaque tuile ouverte/fermée à 320, 390, 932 et 1280 px (Edge sans fenêtre). Non essayé sur appareil réel ; le rôle aidant non plus.
+
 ## 7. Pistes prioritaires non traitées
 
 Par ordre d'impact estimé, à valider avec l'auteur avant de s'y attaquer :

@@ -254,7 +254,7 @@ async function renderSubscriptionsTool() {
        ${candidates.map((c) => `<div class="stat-row"><span class="stat-row-label">${escapeHtml(c.note)} <span class="badge ml-6">${tr('{n} mois', { n: c.occurrences })}</span></span><span>${tr('{amount}/mois', { amount: formatCurrency(c.avgAmount, currency) })}</span></div>`).join('')}
        <div class="stat-row mt-6 fw-700" style="border-top:2px solid var(--border);padding-top:10px;"><span class="stat-row-label">${tr('Total mensuel estimé')}</span><span>${formatCurrency(totalMonthly, currency)}</span></div>`
     : `<div class="empty-state">${tr('Aucun abonnement non déclaré détecté pour le moment.')}</div>`;
-  const html = panel(tr('Abonnements & paiements récurrents détectés'), body);
+  const html = panel(tr('Abonnements & paiements récurrents détectés'), body, 'tool-subscriptions');
   return { html, wire: () => {} };
 }
 
@@ -298,7 +298,7 @@ async function renderAnomalyTool() {
     : `<div class="empty-state">${tr('Aucune anomalie détectée sur les 90 derniers jours.')}</div>`;
 
   const html = panel(tr("Analyse des habitudes & détection d'anomalies (90 derniers jours)"),
-    `<p class="fs-13 c-muted mb-10">${tr('Moyenne journalière : {mean} · Écart-type : {stdev}. Un jour est signalé si ses dépenses dépassent la moyenne + 2 écarts-types.', { mean: formatCurrency(mean, baseCurrency), stdev: formatCurrency(stdev, baseCurrency) })}</p>${body}`);
+    `<p class="fs-13 c-muted mb-10">${tr('Moyenne journalière : {mean} · Écart-type : {stdev}. Un jour est signalé si ses dépenses dépassent la moyenne + 2 écarts-types.', { mean: formatCurrency(mean, baseCurrency), stdev: formatCurrency(stdev, baseCurrency) })}</p>${body}`, 'tool-anomalies');
   return { html, wire: () => {} };
 }
 
@@ -328,7 +328,7 @@ async function renderAuditLogTool() {
           <span class="badge ${r.action === 'delete' ? 'badge-neg' : r.action === 'create' ? 'badge-pos' : 'badge-accent'}">${tr(ACTION_LABELS[r.action] || r.action)}${r.note ? ' — ' + escapeHtml(r.note) : ''}</span>
         </div>`).join('')}</div>`
     : `<div class="empty-state">${tr('Aucune activité enregistrée pour le moment.')}</div>`;
-  const html = panel(tr("Journal d'audit (150 dernières actions)"), body);
+  const html = panel(tr("Journal d'audit (150 dernières actions)"), body, 'tool-audit');
   return { html, wire: () => {} };
 }
 

@@ -1223,14 +1223,28 @@ body { font-size: 16px; line-height: 1.45; }
 /* ---------- Paramètres et Outils : chaque rubrique s'ouvre dans sa propre fenêtre (panels.js) ---------- */
 .panel[data-window] > .panel-header { gap: 10px; }
 .panel[data-window] > .panel-header h3 { flex: 1; }
-#tools-content { gap: 0; }
-.view .panel[data-window="closed"] { margin: 0 0 8px !important; padding: 0; }
-.panel[data-window="closed"] > .panel-header { cursor: pointer; user-select: none; margin-bottom: 0; padding: 16px 18px; } /* toute la ligne répond au doigt */
+/* Grille de tuiles : trois colonnes sur téléphone, davantage sur grand écran. Les conteneurs de rubriques s'effacent
+   (display: contents) pour que chaque tuile soit une case. */
+#settings-content, #tools-content { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 10px; align-items: stretch; }
+@media (min-width: 900px) { #settings-content, #tools-content { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; } }
+#settings-content > div:not(.tile-hole) { display: contents; }
+#settings-content > .panel { grid-column: 1 / -1; }
+.tile-hole { min-height: 104px; }
+.view .panel[data-window="closed"] { grid-column: auto !important; margin: 0 !important; padding: 0; min-width: 0; }
+.panel[data-window="closed"] > .panel-header {
+  cursor: pointer; user-select: none; margin: 0; height: 100%; min-height: 104px; padding: 14px 6px;
+  flex-direction: column; justify-content: center; align-items: center; gap: 8px; text-align: center;
+}
+.panel[data-window="closed"] > .panel-header h3,
+.panel[data-window="open"] .tile-icon,
+.panel[data-window="open"] .tile-label { display: none; }
+.tile-icon { display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); }
+.tile-label { font-size: 12.5px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.panel[data-window="closed"] > .panel-header:has(.c-neg) .tile-icon { background: var(--neg-soft); color: var(--neg); }
 .panel[data-window="closed"] > .panel-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .panel[data-window="closed"] > :not(.panel-header),
 .panel[data-window="closed"] .panel-close,
-.panel[data-window="open"] .panel-chevron { display: none !important; }
-.panel[data-window="closed"] .panel-chevron svg { transform: rotate(-90deg); }
+.panel[data-window] .panel-chevron { display: none !important; }
 /* Sous les confirmations (400), au-dessus de la barre du bas. */
 .window-backdrop { position: fixed; inset: 0; z-index: 380; background: rgba(10, 12, 24, .5); animation: fadeIn .15s ease-out; }
 /* `body .view-root .view` : doit l'emporter sur les habillages de panneau des thèmes. Fond opaque même avec « Verre ». */

@@ -1,7 +1,7 @@
 /* ==========================================================================
    Djignan Financial System — Rubriques en fenêtres, panneaux repliables et états vides actionnables
-   1. Paramètres et Outils : l'écran n'est que la liste des rubriques ; un clic sur un titre ouvre la rubrique
-      dans sa propre fenêtre (croix, fond, Échap ou Retour du téléphone pour fermer). La fenêtre EST le panneau,
+   1. Paramètres et Outils : l'écran est une grille de tuiles (icône + nom court) ; un clic sur une tuile ouvre la
+      rubrique dans sa propre fenêtre (croix, fond, Échap ou Retour du téléphone pour fermer). La fenêtre EST le panneau,
       positionné par-dessus l'écran : rien n'est déplacé, les écouteurs et les redessins des modules continuent
       de fonctionner, et la fenêtre se rouvre seule quand la vue se redessine après un réglage.
    2. Des panneaux secondaires du tableau de bord sont repliables : un clic sur le titre déplie ou replie
@@ -25,6 +25,45 @@ const COLLAPSIBLE = [
 ];
 /** Écrans où un état vide propose l'action principale de l'en-tête. */
 const EMPTY_ACTION_VIEWS = new Set(['wallets', 'transactions', 'savings', 'investments', 'debts', 'shared', 'keptAccounts', 'tontines']);
+
+/** Tuile de chaque rubrique : [icône, nom court]. Clé = conteneur de la rubrique (Paramètres) ou id du panneau (Outils). */
+const TILES = {
+  'settings-profile': ['person', 'Profil'],
+  'settings-uimode': ['sliders', 'Mode'],
+  'settings-appearance': ['palette', 'Apparence'],
+  'settings-easy': ['mic', 'Accueil facile'],
+  'settings-assistant': ['message', 'Assistant'],
+  'settings-security': ['lock', 'Sécurité'],
+  'settings-helper': ['key', 'Code aidant'],
+  'settings-notifications': ['bell', 'Notifications'],
+  'settings-native-reminders': ['history', 'Rappels'],
+  'settings-install': ['phone', 'Installation'],
+  'settings-update': ['repeat', 'Mise à jour'],
+  'settings-dashboard': ['dashboard', 'Tableau de bord'],
+  'settings-features': ['bolt', 'Modules'],
+  'settings-language': ['globe', 'Langue'],
+  'settings-currency': ['banknote', 'Devise'],
+  'settings-backup-check': ['checkCircle', 'Vérification'],
+  'settings-backup': ['archive', 'Sauvegarde'],
+  'settings-danger': ['trash', 'Zone dangereuse'],
+  'settings-cloud-backup': ['cloud', 'Cloud'],
+  'settings-developer': ['people', 'À propos'],
+  'tool-wealth-trajectory': ['chart', 'Trajectoire'],
+  'tool-inflation': ['arrowUp', 'Inflation'],
+  'tool-emergency-fund': ['jar', "Fonds d'urgence"],
+  'tool-purchase-impact': ['cart', 'Gros achat'],
+  'tool-envelope': ['pie', 'Enveloppes'],
+  'tool-subscriptions': ['repeat', 'Abonnements'],
+  'tool-anomalies': ['search', 'Habitudes'],
+  'tool-audit': ['history', 'Journal'],
+};
+
+function tileOf(panel, title) {
+  // La zone dangereuse partage le conteneur de la sauvegarde : son titre rouge la distingue.
+  const key = title.classList.contains('c-neg') ? 'settings-danger' : panel.id || panel.parentElement.id;
+  const [name, label] = TILES[key] || ['tag', ''];
+  return { name, label: label ? t(label) : title.textContent.trim() };
+}
 
 const memory = new Map(); // « vue:titre » -> replié ?
 const narrow = () => window.matchMedia('(max-width: 900px)').matches;
@@ -60,7 +99,7 @@ function makeCollapsible(panel, viewName) {
 }
 
 /* ---------- Rubriques en fenêtres ---------- */
-let openWindow = null; // { key, panel, backdrop, scroll, untrack }
+let openWindow = null; // { key, panel, backdrop, hole, scroll, untrack }
 let orphanTimer = null;
 
 function markClosed(panel) {
@@ -75,6 +114,12 @@ function markClosed(panel) {
 function show(panel) {
   const header = panel.querySelector(':scope > .panel-header');
   openWindow.panel = panel;
+  // La fenêtre quitte la grille : un vide garde sa place, pour que les tuiles derrière ne bougent pas.
+  openWindow.hole?.remove();
+  openWindow.hole = document.createElement('div');
+  openWindow.hole.className = 'tile-hole';
+  openWindow.hole.style.height = `${panel.offsetHeight}px`; // mesuré avant que la tuile ne devienne la fenêtre
+  panel.before(openWindow.hole);
   panel.dataset.window = 'open';
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
@@ -99,8 +144,9 @@ function openPanel(panel, key) {
 /** Ferme la rubrique ouverte. Renvoie false s'il n'y en avait pas (bouton Retour, changement d'écran). */
 export function closePanelWindow() {
   if (!openWindow) return false;
-  const { panel, backdrop, untrack } = openWindow;
+  const { panel, backdrop, hole, untrack } = openWindow;
   openWindow = null;
+  hole?.remove();
   backdrop.remove();
   untrack();
   if (panel.isConnected) {
@@ -128,6 +174,15 @@ function makeWindow(panel, viewName) {
   close.innerHTML = icon('close', 18);
   close.addEventListener('click', (e) => { e.stopPropagation(); closePanelWindow(); });
   header.append(chevron, close);
+
+  const tile = tileOf(panel, title);
+  const tileIcon = document.createElement('span');
+  tileIcon.className = 'tile-icon';
+  tileIcon.innerHTML = icon(tile.name, 24);
+  const tileLabel = document.createElement('span');
+  tileLabel.className = 'tile-label';
+  tileLabel.textContent = tile.label;
+  header.prepend(tileIcon, tileLabel);
 
   header.addEventListener('click', () => { if (panel.dataset.window === 'closed') openPanel(panel, key); });
   header.addEventListener('keydown', (e) => {
