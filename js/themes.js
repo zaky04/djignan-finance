@@ -15,6 +15,12 @@ export const PALETTES = [
   { id: 'aubergine', label: 'Aubergine', hint: 'Prune, élégant' },
   { id: 'ardoise', label: 'Ardoise', hint: 'Gris, discret' },
   { id: 'contraste', label: 'Contraste élevé', hint: 'Lisibilité maximale' },
+  // « styled » : ces thèmes changent aussi les formes, les textures ou la lumière (groupe à part dans Paramètres).
+  { id: 'aurore', label: 'Aurore', hint: 'Dégradés, formes douces', styled: true },
+  { id: 'neon', label: 'Néon', hint: 'Traits lumineux', styled: true },
+  { id: 'verre', label: 'Verre', hint: 'Transparence et halos', styled: true },
+  { id: 'bogolan', label: 'Bogolan', hint: 'Motifs tissés', styled: true },
+  { id: 'relief', label: 'Relief', hint: 'Traits épais, très net', styled: true },
 ];
 
 export const isPalette = (id) => PALETTES.some((p) => p.id === id);

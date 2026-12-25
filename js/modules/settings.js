@@ -855,14 +855,16 @@ async function renderAppearanceSection(container) {
         ${modes.map(([id, label]) => `<button type="button" class="segmented-btn ${mode === id ? 'is-active' : ''}" data-appearance-mode="${id}" aria-pressed="${mode === id}">${label}</button>`).join('')}
       </div>
       <p class="fs-13 c-muted mb-12">${t('Thème de couleur. Le vert (entrées) et le rouge (sorties) gardent le même sens dans tous les thèmes.')}</p>
-      <div class="palette-grid">
-        ${PALETTES.map((p) => `
+      ${[[t('Couleurs'), PALETTES.filter((p) => !p.styled)], [t('Styles modernes'), PALETTES.filter((p) => p.styled)]].map(([title, list]) => `
+      <p class="palette-group">${title}</p>
+      <div class="palette-grid mb-12">
+        ${list.map((p) => `
           <button type="button" class="palette-btn ${palette === p.id ? 'is-active' : ''}" data-palette-choice="${p.id}" aria-pressed="${palette === p.id}">
             <span class="palette-swatch" data-swatch="${p.id}" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="palette-name">${escapeHtml(t(p.label))}</span>
             <span class="fs-12 c-muted">${escapeHtml(t(p.hint))}</span>
           </button>`).join('')}
-      </div>
+      </div>`).join('')}
     </div>`;
 
   const select = (selector, chosen) => container.querySelectorAll(selector).forEach((b) => {
