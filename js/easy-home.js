@@ -32,7 +32,7 @@ import { extractReceiptDataFromImage } from './ocr.js';
 /** Lecteur de ticket (remplaçable dans les tests : la vraie lecture charge un moteur de plusieurs mégaoctets). */
 let readReceipt = extractReceiptDataFromImage;
 export function setReceiptReader(reader) { readReceipt = reader || extractReceiptDataFromImage; }
-import { formatCurrency, formatDate, escapeHtml, openModal, confirmDialog, showToast, intlLocale, todayISO, localISODate, compressImageBlob, ZERO_DECIMAL_CURRENCIES } from './utils.js';
+import { formatCurrency, formatDate, escapeHtml, openModal, confirmDialog, showToast, intlLocale, todayISO, localISODate, compressImageBlob, pickPhoto, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { notifyDataChanged } from './state.js';
 import { t, getLanguage } from './i18n.js';
 import { isVoiceSupported, listenOnce } from './voice-input.js';
@@ -849,8 +849,11 @@ export async function openEasyEntry(type) {
       <p class="easy-question">${t('Combien ?')}</p>
       <div class="easy-amount" aria-live="polite"><span id="easy-amount-num"></span></div>
       <div class="easy-amount-words" id="easy-amount-words"></div>
-      ${type === 'expense' ? `<button type="button" class="btn btn-ghost easy-btn easy-ocr" id="easy-ocr">${icon('receipt', 22)} ${escapeHtml(t('Lire le montant sur le ticket'))}</button>
-      <input type="file" id="easy-ocr-input" accept="image/*" capture="environment" hidden>` : ''}
+      ${type === 'expense' ? `<div class="easy-ocr">
+        <button type="button" class="btn btn-ghost easy-btn" id="easy-ocr">${icon('receipt', 22)} ${escapeHtml(t('Lire le montant sur le ticket'))}</button>
+        <button type="button" class="link-btn" id="easy-ocr-gallery">${escapeHtml(t('Ticket déjà photographié ? Choisir la photo'))}</button>
+      </div>
+      <input type="file" id="easy-ocr-input" accept="image/*" hidden>` : ''}
       <div class="easy-quick" aria-label="${escapeHtml(t('Billets et pièces'))}">
         ${quickAmounts(currency()).map((n) => `<button type="button" class="easy-quick-btn" data-add="${n}" aria-label="${escapeHtml(t('Ajouter {amount}', { amount: spokenAmount(n, currency()) }))}">+ ${escapeHtml(n.toLocaleString(intlLocale()))}</button>`).join('')}
       </div>
@@ -887,7 +890,9 @@ export async function openEasyEntry(type) {
     // la photo est gardée comme justificatif. Une lecture lente ne doit pas écraser un écran qu'on a quitté.
     const ocrBtn = body.querySelector('#easy-ocr');
     const ocrInput = body.querySelector('#easy-ocr-input');
-    ocrBtn?.addEventListener('click', () => ocrInput.click());
+    const ocrGalleryBtn = body.querySelector('#easy-ocr-gallery');
+    ocrBtn?.addEventListener('click', () => pickPhoto(ocrInput, { camera: true }));
+    ocrGalleryBtn?.addEventListener('click', () => pickPhoto(ocrInput));
     ocrInput?.addEventListener('change', async () => {
       const file = ocrInput.files[0];
       ocrInput.value = '';
@@ -896,6 +901,7 @@ export async function openEasyEntry(type) {
       if (file.size > MAX_PHOTO_BYTES) { showToast(t('Cette photo est trop lourde (15 Mo au plus).')); return; }
       const label = ocrBtn.innerHTML;
       ocrBtn.disabled = true;
+      ocrGalleryBtn.disabled = true;
       ocrBtn.textContent = t('Analyse en cours…');
       const typedBefore = state.amount;
       let amount = null;
@@ -909,6 +915,7 @@ export async function openEasyEntry(type) {
       }
       if (closed || !body.isConnected) return;
       ocrBtn.disabled = false;
+      ocrGalleryBtn.disabled = false;
       ocrBtn.innerHTML = label;
       if (amount > 0 && state.amount !== typedBefore) return; // on a tapé un montant pendant la lecture : c'est lui qu'on garde
       if (amount > 0) {
@@ -1101,8 +1108,11 @@ export async function openEasyEntry(type) {
         </div>
       </div>
       ${isTransfer ? '' : `<div class="easy-photo">
-        <button type="button" class="btn btn-ghost easy-btn" id="easy-photo-toggle" ${state.photo ? 'hidden' : ''}>${icon('receipt', 22)} ${t('Ajouter une photo')}</button>
-        <input type="file" id="easy-photo-input" accept="image/*" capture="environment" hidden>
+        <div class="photo-pick easy-photo-pick" ${state.photo ? 'hidden' : ''}>
+          <button type="button" class="btn btn-ghost easy-btn photo-camera" id="easy-photo-camera">${icon('receipt', 22)} ${t('Prendre une photo')}</button>
+          <button type="button" class="btn btn-ghost easy-btn" id="easy-photo-toggle">${icon('receipt', 22)} ${t('Choisir une photo')}</button>
+        </div>
+        <input type="file" id="easy-photo-input" accept="image/*" hidden>
         <div class="easy-photo-box" id="easy-photo-box" ${state.photo ? '' : 'hidden'}>
           <img id="easy-photo-img" alt="${escapeHtml(t('Photo du justificatif'))}" src="${escapeHtml(state.photoUrl)}">
           <button type="button" class="btn btn-ghost easy-btn" id="easy-photo-remove">${icon('trash', 20)} ${t('Retirer la photo')}</button>
@@ -1179,7 +1189,8 @@ export async function openEasyEntry(type) {
     // Photo facultative du justificatif (ticket, facture) : prise avec l'appareil photo ou choisie dans la galerie, réduite avant d'être gardée.
     // Comme la note, elle reste si l'on change le jour ou corrige le montant, et rien n'apparaît pour qui n'en veut pas.
     const photoInput = body.querySelector('#easy-photo-input');
-    body.querySelector('#easy-photo-toggle')?.addEventListener('click', () => photoInput.click());
+    body.querySelector('#easy-photo-camera')?.addEventListener('click', () => pickPhoto(photoInput, { camera: true }));
+    body.querySelector('#easy-photo-toggle')?.addEventListener('click', () => pickPhoto(photoInput));
     photoInput?.addEventListener('change', async () => {
       const file = photoInput.files[0];
       photoInput.value = '';

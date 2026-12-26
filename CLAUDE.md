@@ -4992,3 +4992,11 @@ racine du domaine `zaky04.github.io`, donc dans le dépôt spécial `zaky04.gith
 GitHub), **pas dans ce dépôt `geofinance`** qui ne sert que le sous-chemin `/geofinance/`. Sans ce
 fichier, l'APK fonctionne normalement mais affiche une fine barre d'adresse Chrome (Custom Tabs) au
 lieu d'un plein écran natif — cosmétique, pas bloquant pour un usage sideload.
+
+### 26 décembre 2026 — Justificatif : choisir une photo existante (`CACHE_VERSION` `v235`, publié le jour même)
+
+Signalé par l'auteur : à l'ajout d'un reçu, impossible de prendre une photo déjà enregistrée. Cause : les trois champs photo (formulaire
+classique, « Ajouter une photo » et « Lire le montant sur le ticket » de l'accueil facile) portaient `capture="environment"` en dur, qui
+force l'appareil photo. Désormais `pickPhoto()` (`utils.js`) pose ou retire l'attribut au clic, et chaque endroit propose les deux
+choix (« Prendre une photo » est masqué avec une souris). Retirer simplement `capture` n'aurait pas suffi : certains Android n'offrent
+alors plus l'appareil photo. **Non essayé sur un vrai téléphone.** L'APK et l'application Windows doivent être reconstruits pour en profiter.

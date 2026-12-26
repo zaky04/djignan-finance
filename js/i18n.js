@@ -1717,7 +1717,9 @@ const EN = {
 
   // ---------- Correction (bug rapporté) : bouton de sélection de fichier stylé, remplace le bouton
   // natif de <input type="file"> dont le libellé suit la langue du navigateur, pas celle de la page ----------
-  'Choisir un fichier': 'Choose file',
+  'Prendre une photo': 'Take a photo',
+  'Choisir une photo': 'Choose a photo',
+  'Ticket déjà photographié ? Choisir la photo': 'Already have a picture of the receipt? Choose it',
 
   // ---------- Nouvelle section Graphiques (Rapports) : courbes de variation mensuelle,
   // comparaison année sur année, épargne nette, tendance annuelle budget vs réel ----------

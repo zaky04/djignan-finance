@@ -10,7 +10,7 @@ import { openSmsImportModal, initSmsImport } from './sms-import.js';
 import { isVoiceSupported, listenOnce, parseSpokenEntry } from '../voice-input.js';
 import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions, findSimilarSavedTransaction } from '../quick-templates.js';
 import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT, transferReceivedAmount, transferReceivedLabel, describeExchangeRate } from '../ledger.js';
-import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
+import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, pickPhoto, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
 import { extractReceiptDataFromImage } from '../ocr.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
@@ -124,10 +124,11 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
   }
   if (editTransaction?.receiptBlob) showReceiptPreview(editTransaction.receiptBlob);
 
-  // Bouton stylé à la place du bouton natif de <input type="file"> : son libellé ("Choisir un
+  // Boutons stylés à la place du bouton natif de <input type="file"> : son libellé ("Choisir un
   // fichier"/"Aucun fichier choisi") suit la langue du NAVIGATEUR (pas celle de la page), donc
-  // notre i18n ne peut jamais le traduire — voir data-i18n="Choisir un fichier" sur ce bouton.
-  receiptTriggerBtn.addEventListener('click', () => receiptInput.click());
+  // notre i18n ne peut jamais le traduire. Deux boutons : appareil photo, ou photo déjà enregistrée.
+  backdrop.querySelector('#qa-receipt-camera').addEventListener('click', () => pickPhoto(receiptInput, { camera: true }));
+  receiptTriggerBtn.addEventListener('click', () => pickPhoto(receiptInput));
   receiptInput.addEventListener('change', () => {
     receiptRemoved = false;
     if (receiptInput.files[0]) showReceiptPreview(receiptInput.files[0]);

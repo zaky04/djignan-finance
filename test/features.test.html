@@ -700,11 +700,20 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   const pickFile = async (file) => { const input = modalRoot.querySelector('#easy-photo-input'); const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 300)); };
   const fakePhoto = () => new File([new Uint8Array(4000).map((_, i) => (i * 13) & 255)], 'ticket.jpg', { type: 'image/jpeg' });
   await openEasyEntry('expense'); press('[data-key="7"]'); press('#easy-next'); press('[data-cat="c-e1"]');
-  ok('saisie guidée (photo) : « Ajouter une photo » proposé, aucun aperçu au départ', !modalRoot.querySelector('#easy-photo-toggle').hidden && modalRoot.querySelector('#easy-photo-box').hidden && modalRoot.querySelector('#easy-photo-input').accept === 'image/*');
+  ok('saisie guidée (photo) : prendre ou choisir une photo proposé, aucun aperçu au départ', !modalRoot.querySelector('.easy-photo-pick').hidden && !!modalRoot.querySelector('#easy-photo-camera') && !!modalRoot.querySelector('#easy-photo-toggle') && modalRoot.querySelector('#easy-photo-box').hidden && modalRoot.querySelector('#easy-photo-input').accept === 'image/*');
+  {
+    // On observe l'attribut au moment du clic, sans ouvrir de sélecteur de fichiers.
+    const input = modalRoot.querySelector('#easy-photo-input');
+    const seen = [];
+    input.click = () => seen.push(input.getAttribute('capture'));
+    press('#easy-photo-camera'); press('#easy-photo-toggle');
+    eq('saisie guidée (photo) : « Prendre » ouvre l\'appareil photo, « Choisir » laisse prendre une photo existante', seen, ['environment', null]);
+    delete input.click;
+  }
   await pickFile(new File(['pas une image'], 'notes.txt', { type: 'text/plain' }));
   ok('saisie guidée (photo) : un fichier qui n\'est pas une image est refusé avec un message', modalRoot.querySelector('#easy-photo-box').hidden && toastBox.textContent.includes('pas une photo'));
   await pickFile(fakePhoto());
-  ok('saisie guidée (photo) : la photo s\'affiche (aperçu), le bouton « Ajouter » disparaît', !modalRoot.querySelector('#easy-photo-box').hidden && modalRoot.querySelector('#easy-photo-toggle').hidden && modalRoot.querySelector('#easy-photo-img').src.startsWith('blob:'));
+  ok('saisie guidée (photo) : la photo s\'affiche (aperçu), le bouton « Ajouter » disparaît', !modalRoot.querySelector('#easy-photo-box').hidden && modalRoot.querySelector('.easy-photo-pick').hidden && modalRoot.querySelector('#easy-photo-img').src.startsWith('blob:'));
   press(`[data-day="${isoAgo(1)}"]`);
   ok('saisie guidée (photo) : la photo reste quand on change le jour', !modalRoot.querySelector('#easy-photo-box').hidden);
   press('#easy-save'); await new Promise((r) => setTimeout(r, 400));
@@ -714,7 +723,7 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   ok('saisie guidée (photo) : le journal d\'audit ne recopie pas la photo', auditRows.length > 0 && auditRows.every((a) => !a.after || !(a.after.receiptBlob instanceof Blob)));
   await openEasyEntry('expense'); press('[data-key="8"]'); press('#easy-next'); press('[data-cat="c-e1"]');
   await pickFile(fakePhoto()); press('#easy-photo-remove');
-  ok('saisie guidée (photo) : « Retirer la photo » ramène au bouton « Ajouter »', modalRoot.querySelector('#easy-photo-box').hidden && !modalRoot.querySelector('#easy-photo-toggle').hidden);
+  ok('saisie guidée (photo) : « Retirer la photo » ramène aux deux boutons', modalRoot.querySelector('#easy-photo-box').hidden && !modalRoot.querySelector('.easy-photo-pick').hidden);
   press('#easy-save'); await new Promise((r) => setTimeout(r, 400));
   const without = await rowOf(8);
   eq('saisie guidée (photo) : photo retirée ou jamais ajoutée → aucune photo enregistrée', [without.receiptBlob, without.receiptOptimized], [undefined, undefined]);
@@ -845,6 +854,14 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
     setReceiptReader(async (blob, options) => { askedZeroDecimal = options.zeroDecimal; return { amount: 12500 }; });
     await openEasyEntry('expense');
     ok('ticket : le pavé du montant propose « Lire le montant sur le ticket » pour une dépense', !!modalRoot.querySelector('#easy-ocr'));
+    {
+      const input = modalRoot.querySelector('#easy-ocr-input');
+      const seen = [];
+      input.click = () => seen.push(input.getAttribute('capture'));
+      press('#easy-ocr'); press('#easy-ocr-gallery');
+      eq('ticket : appareil photo, ou photo déjà enregistrée', seen, ['environment', null]);
+      delete input.click;
+    }
     await pickTicket();
     ok('ticket : le montant lu est proposé dans le pavé (F CFA : sans décimales demandées), « Suivant » actif, rien d\'enregistré', /12\D*500/.test(modalRoot.querySelector('#easy-amount-num').textContent) && !modalRoot.querySelector('#easy-next').disabled && askedZeroDecimal === true && !(await dbGetAll(STORES.TRANSACTIONS)).some((x) => x.amount === 12500));
     press('#easy-next'); press('[data-cat="c-e1"]');
