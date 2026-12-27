@@ -1077,6 +1077,7 @@ body[data-ui-mode="simple"] .sidebar-nav [data-view-target="investments"],
 body[data-ui-mode="simple"] .sidebar-nav [data-view-target="tools"],
 body[data-ui-mode="simple"] .sidebar-nav [data-view-target="reports"],
 body[data-ui-mode="simple"] .sidebar-nav [data-view-target="shared"],
+body[data-ui-mode="simple"] .sidebar-nav [data-view-target="receipts"],
 body[data-ui-mode="simple"] .dash-advanced,
 body[data-ui-mode="simple"] #dashboard-charts-grid,
 body[data-ui-mode="simple"] #dashboard-panels-grid { display: none !important; }
@@ -1485,6 +1486,28 @@ body[data-easy-home="on"] #panel-recent-transactions { display: none !important;
 .easy-extras .easy-btn { width: 100%; min-height: 56px; padding: 8px 6px; font-size: 15px; justify-content: center; text-align: center; line-height: 1.15; white-space: normal; }
 .easy-extras .easy-note-box, .easy-extras .easy-photo-box { grid-column: 1 / -1; scroll-margin-bottom: 170px; } /* garde la zone ouverte au-dessus de la barre « Enregistrer » */
 .easy-extras [hidden] { display: none !important; }
+.receipt-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.receipt-item { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.receipt-thumb { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); }
+.receipt-thumb-pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; }
+.receipt-thumb-pdf small { font-weight: 400; color: var(--text-muted); font-size: 12px; }
+.receipt-viewer { display: flex; flex-direction: column; gap: 14px; }
+.receipt-viewer img { max-width: 100%; border-radius: 8px; display: block; }
+.receipt-pdf { padding: 14px; border: 1px solid var(--border); border-radius: 8px; }
+.receipt-pdf .btn { margin: 8px 8px 0 0; }
+.receipt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.receipt-card { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.receipt-card-thumb { position: relative; display: block; width: 100%; height: 140px; padding: 0; border: 0; background: var(--surface-alt); color: inherit; cursor: pointer; overflow: hidden; }
+.receipt-card-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.receipt-card-pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; font-weight: 700; font-size: 20px; }
+.receipt-card-pdf small { font-weight: 400; color: var(--text-muted); font-size: 12px; }
+.receipt-card-count { position: absolute; top: 6px; right: 6px; min-width: 22px; padding: 1px 7px; border-radius: 11px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12px; }
+.receipt-card-body { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px 10px; }
+.receipt-card-title { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-privacy="hidden"] .receipt-card-thumb img, body[data-privacy="hidden"] .receipt-thumb { filter: blur(10px); }
+.voice-clip { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.voice-clip-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.easy-replay { align-self: center; margin: 0 auto 8px; display: flex; }
 .easy-ocr { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 10px 0; }
 .easy-ocr .easy-btn { flex: none; width: 100%; }
 /* Photo de justificatif : appareil photo ou image existante. Sur ordinateur (souris), « Prendre une photo » ouvrirait le même

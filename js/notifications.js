@@ -8,7 +8,7 @@
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting, setSetting } from './db.js';
-import { computeBudgetVsActual, getAllWalletBalances, computeSpendingBetween } from './ledger.js';
+import { computeBudgetVsActual, getAllWalletBalances, computeSpendingBetween, isRecurringNote } from './ledger.js';
 import { formatCurrency, formatDate, currentMonthKey, percentage, todayISO, localISODate, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { unpaidInstallments } from './loan-schedule.js';
 import { t } from './i18n.js';
@@ -54,6 +54,53 @@ async function fireNotification(title, options) {
     console.warn('[notifications] Échec d\'affichage :', err);
     return false;
   }
+}
+
+/* ---------- Rappel du soir : « avez-vous noté vos dépenses ? » ---------- */
+// Désactivé par défaut. Le message ne contient aucun montant (il peut s'afficher sur un écran verrouillé).
+
+export const EVENING_HOURS = [17, 18, 19, 20, 21, 22, 23];
+const DEFAULT_EVENING_HOUR = 20;
+
+export async function getEveningReminder() {
+  const stored = await getSetting('eveningReminder', null);
+  const hour = Number(stored?.hour);
+  return { enabled: !!stored?.enabled, hour: EVENING_HOURS.includes(hour) ? hour : DEFAULT_EVENING_HOUR };
+}
+
+export function eveningReminderText() {
+  return { title: t('Vos dépenses du jour'), body: t("Prenez une minute pour noter ce que vous avez dépensé aujourd'hui.") };
+}
+
+/** Quelque chose a-t-il été noté à la main ce jour-là (opération datée de ce jour, ou saisie ce jour) ? Les récurrences automatiques
+    ne comptent pas : elles ne disent rien de la saisie de l'utilisateur. Pure. */
+export function hasNotedOn(transactions, day) {
+  return transactions.some((tx) => !isRecurringNote(tx.note)
+    && (tx.date === day || (!!tx.createdAt && localISODate(new Date(tx.createdAt)) === day)));
+}
+
+let eveningTimer = null;
+
+/** Navigateur : une page ne peut rien programmer une fois fermée. Tant que Djignan reste ouvert, on attend l'heure choisie ; ouvert
+    après cette heure, on rappelle tout de suite, une fois par jour. L'application Android programme ses rappels elle-même
+    (native-reminders.js). Renvoie true quand le rappel vient d'être affiché. */
+export async function scheduleEveningReminder(now = new Date()) {
+  clearTimeout(eveningTimer);
+  const { enabled, hour } = await getEveningReminder();
+  if (!enabled || window.Capacitor?.isNativePlatform?.() || getNotificationPermission() !== 'granted') return false;
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour);
+  const next = now < at ? at : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hour);
+  clearTimeout(eveningTimer);
+  eveningTimer = setTimeout(() => scheduleEveningReminder(), next - now + 1000);
+  if (now < at) return false;
+
+  const today = localISODate(now);
+  if ((await getSetting('lastEveningReminderDay', '')) === today) return false;
+  if (hasNotedOn(await dbGetAll(STORES.TRANSACTIONS), today)) return false;
+  const { title, body } = eveningReminderText();
+  const shown = await fireNotification(title, { body, tag: `evening-${today}` });
+  if (shown) await setSetting('lastEveningReminderDay', today);
+  return shown;
 }
 
 /** Vérifie les échéances récurrentes proches et les budgets qui dépassent 70/90%, notifie si nouveau. */

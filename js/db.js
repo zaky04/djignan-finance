@@ -358,9 +358,10 @@ function auditSnapshot(record) {
   if (!record || typeof record !== 'object') return record;
   let out = record;
   for (const [key, value] of Object.entries(record)) {
-    if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    const isFile = (v) => typeof Blob !== 'undefined' && v instanceof Blob;
+    if (isFile(value) || (Array.isArray(value) && value.some(isFile))) {
       if (out === record) out = { ...record };
-      out[key] = '[fichier]';
+      out[key] = isFile(value) ? '[fichier]' : value.map((v) => (isFile(v) ? '[fichier]' : v));
     }
   }
   return out;
@@ -487,6 +488,7 @@ export async function setSetting(key, value) {
 const DEVICE_LOCAL_SETTING_KEYS = new Set([
   'pinSalt', 'pinHash', 'pinIterations', 'pinLength', 'failedAttempts', 'pinThrottledUntil',
   'biometricCredentialId', 'biometricPublicKeySpki',
+  'voiceClips', // consignes enregistrées (voice-clips.js) : des fichiers audio, qui ne passent pas dans le JSON d'une sauvegarde
   'autoBackupDirHandle', 'autoBackupLastError', // dernière erreur d'écriture dans le dossier (backup.js) : propre à CET appareil
   // Sauvegarde cloud automatique (firebase-sync.js) : le mot de passe de chiffrement ne doit JAMAIS
   // figurer dans la sauvegarde qu'il protège, et l'état (activée, en échec, en pause) est propre à

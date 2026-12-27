@@ -77,8 +77,8 @@ export async function decryptPhotoFromParts(key, parts) {
   const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: packed.slice(0, 12) }, key, packed.slice(12)));
   const mimeLen = plain[0];
   const mime = new TextDecoder().decode(plain.slice(1, 1 + mimeLen));
-  // Seul un vrai type d'image est repris : une sauvegarde modifiée ne doit pas pouvoir y glisser autre chose.
-  return new Blob([plain.slice(1 + mimeLen)], { type: /^image\/[a-z0-9.+-]+$/i.test(mime) ? mime : 'image/jpeg' });
+  // Seuls une image ou un PDF sont repris : une sauvegarde modifiée ne doit pas pouvoir y glisser autre chose.
+  return new Blob([plain.slice(1 + mimeLen)], { type: /^(image\/[a-z0-9.+-]+|application\/pdf)$/i.test(mime) ? mime : 'image/jpeg' });
 }
 
 /** Réduit la photo avant envoi, selon le réglage « Photos allégées dans les sauvegardes » (backup.js). */

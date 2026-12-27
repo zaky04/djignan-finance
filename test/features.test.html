@@ -2932,6 +2932,92 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Reçus multiples et PDF, « Mes reçus », recherche élargie, format des nombres, rappel du soir, consignes ----------
+{
+  await wipeAllData();
+  const R = await import('../js/receipts.js');
+  const G = await import('../js/modules/receipts.js');
+  const B = await import('../js/backup.js');
+  const N = await import('../js/notifications.js');
+  const NR = await import('../js/native-reminders.js');
+  const V = await import('../js/voice-clips.js');
+  const S = await import('../js/modules/search.js');
+  const CP = await import('../js/cloud-photos.js');
+
+  const photo = (n) => new Blob([`photo-${n}`], { type: 'image/jpeg' });
+  const pdf = new Blob(['%PDF-1.4 facture'], { type: 'application/pdf' });
+  const rec = R.setReceipts({ id: 'x' }, [photo(1), pdf, photo(2)]);
+  eq('reçus : le premier reste receiptBlob, les autres à part', [rec.receiptBlob.size, rec.receiptExtras.length, R.receiptsOf(rec).length], [7, 2, 3]);
+  R.setReceipts(rec, [pdf]);
+  eq('reçus : retirer des pièces ne laisse rien derrière', ['receiptExtras' in rec, R.receiptsOf(rec).length], [false, 1]);
+  R.setReceipts(rec, []);
+  eq('reçus : tout retirer', [rec.receiptBlob, R.receiptsOf(rec).length], [null, 0]);
+  eq('reçus : formats refusés', [!!R.receiptProblem(new File(['x'], 'a.txt', { type: 'text/plain' })), R.receiptProblem(new File(['x'], 'a.pdf', { type: 'application/pdf' })), R.receiptProblem({ type: 'application/pdf', size: 6 * 1024 * 1024 }) !== null], [true, null, true]);
+
+  // Sauvegarde : les pièces jointes font l'aller-retour, un PDF compris
+  await dbAdd(STORES.WALLETS, { id: 'w-p', name: 'Caisse', currency: 'XOF', type: 'cash', initialBalance: 0 });
+  await dbAdd(STORES.TRANSACTIONS, R.setReceipts({ id: 'tx-p', type: 'expense', walletId: 'w-p', amount: 500, date: '2026-12-01', note: 'Facture eau', tags: [] }, [photo(1), pdf]));
+  const payload = await B.buildEncryptedPayload('motdepasse-test');
+  const back = await B.decryptPayload(payload, 'motdepasse-test');
+  await B.deserializeReceiptsForImport(back);
+  const restored = back.stores[STORES.TRANSACTIONS][0];
+  eq('sauvegarde : photo et PDF restaurés', R.receiptsOf(restored).map((b) => b.type), ['image/jpeg', 'application/pdf']);
+  eq('sauvegarde : contenu du PDF intact', await restored.receiptExtras[0].text(), '%PDF-1.4 facture');
+  const collected = new Map();
+  await B.buildEncryptedPayload('motdepasse-test', { collectPhotos: collected });
+  eq('sauvegarde cloud : chaque pièce est envoyée à part', collected.size, 2);
+  const forged = { stores: { [STORES.TRANSACTIONS]: [{ id: 'f', receiptExtras: 'oops', receiptExtraDataUrls: ['https://exemple.invalid/a.png', 'data:text/html;base64,PGI+'] }] } };
+  await B.deserializeReceiptsForImport(forged);
+  eq('sauvegarde forgée : ni adresse distante ni HTML accepté', ['receiptExtras' in forged.stores[STORES.TRANSACTIONS][0], 'receiptExtraDataUrls' in forged.stores[STORES.TRANSACTIONS][0]], [false, false]);
+  const { key } = await CP.newPhotoManifest('motdepasse-test');
+  eq('cloud : un PDF garde son type', (await CP.decryptPhotoFromParts(key, await CP.encryptPhotoToParts(key, pdf))).type, 'application/pdf');
+
+  // « Mes reçus »
+  const entries = G.buildReceiptEntries([
+    { id: 'a', date: '2026-11-03', amount: 100, note: 'Marché', receiptBlob: photo(1) },
+    { id: 'b1', splitGroupId: 's', date: '2026-12-05', amount: 300, note: 'Épicerie', receiptBlob: photo(2) },
+    { id: 'b2', splitGroupId: 's', date: '2026-12-05', amount: 200, note: 'Épicerie', receiptBlob: photo(2) },
+    { id: 'c', date: '2026-12-01', amount: 50 },
+  ]);
+  eq('mes reçus : un achat divisé une seule fois, avec son total, le plus récent d\'abord', entries.map((e) => [e.tx.id, e.amount, e.split]), [['b1', 500, true], ['a', 100, false]]);
+  eq('mes reçus : filtres par mois et par texte (sans accents)', [G.filterReceiptEntries(entries, { month: '2026-11' }).length, G.filterReceiptEntries(entries, { query: 'epicerie' }).length, G.filterReceiptEntries(entries, { query: 'zzz' }).length], [1, 1, 0]);
+  const host = document.getElementById('receipts-content') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'receipts-content' }));
+  await G.renderReceipts();
+  eq('mes reçus : une carte par achat, avec le nombre de pièces', [host.querySelectorAll('.receipt-card').length, host.querySelector('.receipt-card-count')?.textContent], [1, '2']);
+  host.remove();
+
+  // Recherche : projets collectifs et provisions
+  await setSetting('groupProjects', [{ id: 'g1', name: 'Forage du village', target: 100000, currency: 'XOF', contributions: [{ id: 'c1', who: 'Mariam', amount: 2000, date: '2026-12-01' }] }]);
+  await setSetting('eventProvisions', [{ id: 'p1', name: 'Tabaski', targetAmount: 60000, eventMonth: 6, eventMonthKey: '2027-06' }]);
+  const index = await S.collectSearchIndex();
+  const types = (q) => (S.searchItems(index, q, {}) || []).map((i) => i.type);
+  eq('recherche : un projet collectif par son nom et par un contributeur', [types('forage'), types('mariam')], [['groupProject'], ['groupProject']]);
+  ok('recherche : une provision par son nom', types('tabaski').includes('provision'));
+
+  // Import CSV : format des nombres choisi
+  eq('nombres : virgule pour les centimes', [B.parseFlexibleNumber('1.234', { decimal: ',' }), B.parseFlexibleNumber('1.234,50', { decimal: ',' })], [1234, 1234.5]);
+  eq('nombres : point pour les centimes', [B.parseFlexibleNumber('1,234', { decimal: '.' }), B.parseFlexibleNumber('1,234.50', { decimal: '.' })], [1234, 1234.5]);
+
+  // Rappel du soir
+  const day = '2026-12-10';
+  eq('rappel du soir : une récurrence automatique ne compte pas comme une saisie', [N.hasNotedOn([{ date: day, note: 'Récurrence : Loyer' }], day), N.hasNotedOn([{ date: day, note: 'Pain' }], day), N.hasNotedOn([{ date: '2026-12-09', createdAt: `${day}T12:00:00`, note: '' }], day), N.hasNotedOn([], day)], [false, true, true, false]);
+  const plan = NR.buildEveningPlan({ hour: 20, now: new Date(2026, 11, 10, 18), days: 3 });
+  eq('rappel du soir : un par jour à l\'heure choisie', plan.map((r) => [r.key, r.at.getHours()]), [['evening-2026-12-10', 20], ['evening-2026-12-11', 20], ['evening-2026-12-12', 20]]);
+  eq('rappel du soir : rien aujourd\'hui si c\'est déjà noté ou l\'heure passée', [NR.buildEveningPlan({ hour: 20, notedToday: true, now: new Date(2026, 11, 10, 18), days: 2 }).length, NR.buildEveningPlan({ hour: 20, now: new Date(2026, 11, 10, 21), days: 2 }).length], [1, 1]);
+  eq('rappel du soir : désactivé par défaut, à 20 h', await N.getEveningReminder(), { enabled: false, hour: 20 });
+
+  // Appels successifs hors application Android : chacun doit se terminer (une boucle sans fin figeait toute la page)
+  eq('rappels : trois recalculs d\'affilée se terminent', [await NR.syncNativeReminders(), await NR.syncNativeReminders(), await NR.syncNativeReminders()], [0, 0, 0]);
+
+  // Consignes enregistrées
+  eq('consignes : une par écran de la saisie guidée', ['wallet', 'amount', 'category', 'splitcat', 'confirm', 'received'].map((s) => V.promptKeyFor(s, 'expense')), ['wallet', 'amount-expense', 'category-expense', 'category-expense', 'confirm', null]);
+  await V.setVoiceClip('confirm', new Blob(['son'], { type: 'audio/webm' }));
+  eq('consignes : enregistrées sur l\'appareil, absentes des sauvegardes', [Object.keys(await V.getVoiceClips()), (await (await import('../js/db.js')).exportAllData()).stores[STORES.SETTINGS].some((r) => r.key === 'voiceClips')], [['confirm'], false]);
+  await V.setVoiceClip('confirm', null);
+  eq('consignes : suppression', Object.keys(await V.getVoiceClips()), []);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

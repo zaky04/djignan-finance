@@ -13,13 +13,15 @@
    À chaque changement de données, la liste est recalculée en entier : tout ce que ce module avait
    programmé est annulé puis reprogrammé (aucun rappel orphelin après une suppression ou un report).
    Rappels : la veille et le jour même à 9 h, pour les prochains 45 jours — récurrences, échéances de
-   dettes/créances, tours de tontine.
+   dettes/créances, tours de tontine. Et, s'il est activé, le rappel du soir des 30 prochains jours
+   (celui du jour est retiré dès qu'une opération est notée).
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting, setSetting } from './db.js';
 import { formatCurrency, formatDate, localISODate, ZERO_DECIMAL_CURRENCIES } from './utils.js';
 import { unpaidInstallments } from './loan-schedule.js';
 import { roundDate } from './modules/tontines.js';
+import { getEveningReminder, eveningReminderText, hasNotedOn } from './notifications.js';
 import { t } from './i18n.js';
 
 const HORIZON_DAYS = 45;
@@ -99,39 +101,61 @@ export function buildReminderPlan({ recurring = [], debts = [], payments = [], t
   return plan.sort((a, b) => a.at - b.at);
 }
 
-let syncing = null;
+const EVENING_DAYS = 30;
+
+/** Liste pure des rappels du soir à programmer : un par jour à `hour`, sauf aujourd'hui si quelque chose est déjà noté. */
+export function buildEveningPlan({ hour, notedToday = false, now = new Date(), days = EVENING_DAYS }) {
+  const plan = [];
+  for (let i = 0; i < days; i++) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, hour);
+    if (at <= now || (i === 0 && notedToday)) continue;
+    plan.push({ key: `evening-${localISODate(at)}`, at, ...eveningReminderText() });
+  }
+  return plan;
+}
+
+let queue = Promise.resolve(0);
 
 /** Recalcule et reprogramme tous les rappels. Renvoie le nombre programmé (0 si non supporté ou
     désactivé). Ne lève jamais : un échec de programmation ne doit pas gêner l'appli. */
 export function syncNativeReminders() {
-  if (syncing) return syncing; // un seul recalcul à la fois ; le suivant verra les dernières données
-  syncing = (async () => {
-    try {
-      const lib = plugin();
-      if (!lib || !(await getSetting('nativeRemindersEnabled', false))) return 0;
-      const perm = await lib.checkPermissions();
-      if (perm.display !== 'granted') return 0;
+  queue = queue.then(runSync); // un recalcul à la fois ; chaque demande lit les dernières données à son tour
+  return queue;
+}
 
+async function runSync() {
+  try {
+    const lib = plugin();
+    if (!lib) return 0;
+    const [enabled, evening, previous] = await Promise.all([
+      getSetting('nativeRemindersEnabled', false), getEveningReminder(), getSetting('nativeReminderIds', []),
+    ]);
+    if (!enabled && !evening.enabled && !previous.length) return 0;
+    const perm = await lib.checkPermissions();
+    if (perm.display !== 'granted') return 0;
+
+    const plan = [];
+    if (enabled) {
       const [recurring, debts, payments, tontines, wallets] = await Promise.all([
         dbGetAll(STORES.RECURRING), dbGetAll(STORES.DEBTS), dbGetAll(STORES.DEBT_PAYMENTS), dbGetAll(STORES.TONTINES), dbGetAll(STORES.WALLETS),
       ]);
-      const plan = buildReminderPlan({ recurring, debts, payments, tontines, wallets });
-
-      // Annule tout ce que ce module avait programmé (identifiants mémorisés), puis reprogramme.
-      const previous = await getSetting('nativeReminderIds', []);
-      if (previous.length) await lib.cancel({ notifications: previous.map((id) => ({ id })) });
-      const notifications = plan.map((p) => ({ id: reminderId(p.key), title: p.title, body: p.body, schedule: { at: p.at, allowWhileIdle: true } }));
-      if (notifications.length) await lib.schedule({ notifications });
-      await setSetting('nativeReminderIds', notifications.map((n) => n.id));
-      return notifications.length;
-    } catch (err) {
-      console.warn('[Rappels planifiés]', err);
-      return 0;
-    } finally {
-      syncing = null;
+      plan.push(...buildReminderPlan({ recurring, debts, payments, tontines, wallets }));
     }
-  })();
-  return syncing;
+    if (evening.enabled) {
+      const notedToday = hasNotedOn(await dbGetAll(STORES.TRANSACTIONS), localISODate(new Date()));
+      plan.push(...buildEveningPlan({ hour: evening.hour, notedToday }));
+    }
+
+    // Annule tout ce que ce module avait programmé (identifiants mémorisés), puis reprogramme.
+    if (previous.length) await lib.cancel({ notifications: previous.map((id) => ({ id })) });
+    const notifications = plan.map((p) => ({ id: reminderId(p.key), title: p.title, body: p.body, schedule: { at: p.at, allowWhileIdle: true } }));
+    if (notifications.length) await lib.schedule({ notifications });
+    await setSetting('nativeReminderIds', notifications.map((n) => n.id));
+    return notifications.length;
+  } catch (err) {
+    console.warn('[Rappels planifiés]', err);
+    return 0;
+  }
 }
 
 /** Active les rappels planifiés : demande l'autorisation Android (13+), puis programme. */
@@ -150,4 +174,12 @@ export async function disableNativeReminders() {
   const previous = await getSetting('nativeReminderIds', []);
   if (lib && previous.length) await lib.cancel({ notifications: previous.map((id) => ({ id })) }).catch(() => {});
   await setSetting('nativeReminderIds', []);
+  await syncNativeReminders(); // le rappel du soir, réglé à part, reste programmé
+}
+
+/** Demande l'autorisation Android sans toucher au réglage des rappels d'échéances (pour le rappel du soir). */
+export async function requestNativeReminderPermission() {
+  const lib = plugin();
+  if (!lib) return false;
+  return (await lib.requestPermissions()).display === 'granted';
 }

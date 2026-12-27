@@ -2,7 +2,7 @@
 
 > Ce fichier sert de mémoire du projet pour toute personne (ou IA) qui reprend le développement.
 > À tenir à jour à chaque session de travail significative : ce qui a été fait, pourquoi, et ce qui reste ouvert.
-> Dernière mise à jour : **24 novembre 2026** (le journal §6 va jusqu'à cette date ; l'ancien « 11 septembre » n'avait pas suivi).
+> Dernière mise à jour : **27 décembre 2026** (les entrées les plus récentes du journal sont à la fin du fichier).
 
 ## 1. C'est quoi ce projet
 
@@ -120,7 +120,7 @@ Ou via `.claude/launch.json` (config `geofinance`, port 8123) avec les outils de
 
 | # | Sujet | Détail | Sévérité |
 |---|---|---|---|
-| 14 | **CORRIGÉ en grande partie le 30 novembre 2026 (v217) ; reste une décision pour les devises à décimales.** `parseFlexibleNumber` (import CSV générique, `backup.js`) prenait un séparateur de milliers pour une décimale | Avant : `1,234,567` / `1.234.567` donnaient **1,234** et **`15.000` était lu 15** (erreur ×1000 silencieuse). Maintenant : un séparateur RÉPÉTÉ = milliers (groupes de 3 chiffres exigés, sinon illisible) ; pour une devise **sans décimales** (F CFA…) `15.000` / `1,234` = milliers ; pour une devise **à décimales** la lecture décimale d'avant est gardée mais chaque montant de ce type est **compté et signalé** à la fin de l'import (« N montant(s) du type « 1.234 » lu(s) comme des décimales : vérifiez-les »). **Reste à trancher** (question (b)/(c) de l'audit) : faut-il lire « 1.234 » comme des milliers aussi en euros, ou offrir un choix explicite du format des nombres dans la fenêtre de mapping ? | **Moyenne** (était Haute) |
+| 14 | **CORRIGÉ en grande partie le 30 novembre 2026 (v217) ; reste une décision pour les devises à décimales.** `parseFlexibleNumber` (import CSV générique, `backup.js`) prenait un séparateur de milliers pour une décimale | Avant : `1,234,567` / `1.234.567` donnaient **1,234** et **`15.000` était lu 15** (erreur ×1000 silencieuse). Maintenant : un séparateur RÉPÉTÉ = milliers (groupes de 3 chiffres exigés, sinon illisible) ; pour une devise **sans décimales** (F CFA…) `15.000` / `1,234` = milliers ; pour une devise **à décimales** la lecture décimale d'avant est gardée mais chaque montant de ce type est **compté et signalé** à la fin de l'import (« N montant(s) du type « 1.234 » lu(s) comme des décimales : vérifiez-les »). **Tranché le 27 décembre 2026 (v236)** : choix explicite du format dans la fenêtre de mapping. Question d'origine (b)/(c) de l'audit : faut-il lire « 1.234 » comme des milliers aussi en euros, ou offrir un choix explicite du format des nombres dans la fenêtre de mapping ? | **Moyenne** (était Haute) |
 | 15 | ~~`dbBulkPut`/`importAllData` non atomiques entre stores~~ | **Déjà corrigé** (constaté à l'audit du 24 novembre) : `importAllData` (`db.js`) valide tous les stores d'abord, puis vide + écrit dans **une seule** transaction IndexedDB avec `t.abort()` en cas d'erreur ; `dbBulkPut` est atomique par store. **Reste** : seules 10 tables ont des champs obligatoires vérifiés (`REQUIRED_FIELDS`) ; une ligne mal formée dans `recurring`, `participants`, `keptAccounts`… passe l'import et peut faire planter un écran après coup. | — |
 | 16 | ~~Dédoublonnage de l'import trop agressif~~ | **Corrigé** (§6 « suite 31 ») : `duplicateMatcher` (`backup.js`) compare aussi `targetWalletId` et ne rapproche une ligne que des opérations DÉJÀ en base, une pour une ; deux lignes identiques d'un même fichier sont gardées. | — |
 | 17 | `upgrade()` (`db.js`) n'ajoute jamais un index à un store déjà existant | **Inchangé, sans effet aujourd'hui** (`DB_VERSION = 5`, aucun index ne manque ; seul `byWallet` est lu par le code, `wallets.js`). **`upgrade()` volontairement non modifié.** Gabarit prêt à l'emploi pour le jour où un index sera ajouté : voir « Ajouter un index à un store existant » juste sous ce tableau. | Info |
@@ -5000,3 +5000,29 @@ classique, « Ajouter une photo » et « Lire le montant sur le ticket » de l'a
 force l'appareil photo. Désormais `pickPhoto()` (`utils.js`) pose ou retire l'attribut au clic, et chaque endroit propose les deux
 choix (« Prendre une photo » est masqué avec une souris). Retirer simplement `capture` n'aurait pas suffi : certains Android n'offrent
 alors plus l'appareil photo. **Non essayé sur un vrai téléphone.** L'APK et l'application Windows doivent être reconstruits pour en profiter.
+
+### 27 décembre 2026 — Reçus (plusieurs photos, PDF, écran « Mes reçus »), rappel du soir, consignes en langue locale (`CACHE_VERSION` `v236`)
+
+Demandé par l'auteur (liste d'améliorations). Tests : 175/175 et 869/869.
+
+- **Reçus** : jusqu'à 5 pièces par opération, photos (15 Mo) ou factures PDF (5 Mo). `receiptBlob` reste la première (anciennes versions et
+  sauvegardes), les autres sont dans `receiptExtras` ; tout passe par `receiptsOf()` / `setReceipts()` (`js/receipts.js`). Sauvegardes
+  fichier (`receiptExtraDataUrls`) et cloud (`receiptExtraHashes`) les emportent. Une version plus ancienne de l'app restaurant une telle
+  sauvegarde ne garde que la première pièce. L'accueil facile et les favoris restent à une seule photo.
+- **« Mes reçus »** (`js/modules/receipts.js`) : un achat divisé n'apparaît qu'une fois, avec son total. Masqué en mode simple.
+- **Recherche** : projets collectifs (nom, contributeurs, notes) et provisions.
+- **Import CSV** : « Format des nombres » dans la fenêtre de correspondance (automatique, virgule ou point pour les centimes), avec un
+  exemple tiré du fichier. Règle la question restée ouverte au point 14 de la dette. La colonne du montant est aussi proposée d'emblée
+  (c'était la première colonne, souvent la date).
+- **Rappel du soir** (Paramètres → Notifications, désactivé par défaut, 17 h à 23 h, sans aucun montant) : programmé 30 jours d'avance
+  dans l'APK ; dans le navigateur il n'arrive que si l'app est ouverte. Rien le jour où une opération est déjà notée.
+- **Consignes en langue locale** (`js/voice-clips.js`) : 9 phrases enregistrées par l'utilisateur, jouées dans la saisie guidée. Gardées
+  sur l'appareil (réglage `voiceClips`, exclu des sauvegardes). Les montants ne sont pas lus. CSP : `media-src 'self' blob:`. Dans le projet
+  Android (`djignan-native`), permissions `RECORD_AUDIO` et `MODIFY_AUDIO_SETTINGS` ajoutées au manifeste.
+
+**Piège rencontré** : une fonction asynchrone qui remet son verrou à `null` dans un `finally` le fait **avant** l'affectation du verrou quand
+elle se termine sans aucun `await` (ici : hors Android). Le verrou restait posé, et rappeler « après lui » bouclait sans fin jusqu'à figer
+la page. `syncNativeReminders` enchaîne désormais sur une file (`queue = queue.then(runSync)`).
+
+**Non essayé** : sur un vrai téléphone (notification du soir, micro dans l'APK, photos multiples, PDF). **Limite connue** : l'APK ne sait
+pas ouvrir un PDF (il le conserve et le sauvegarde). L'APK et l'application Windows sont à reconstruire.

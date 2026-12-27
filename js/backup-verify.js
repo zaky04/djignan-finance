@@ -14,6 +14,7 @@
 
 import { STORES, dbGetAll, exportAllData, importAllData, getSetting, setSetting } from './db.js';
 import { computeIntegrity, checkIntegrity, fingerprintStores, diffFingerprints } from './backup-integrity.js';
+import { receiptsOf } from './receipts.js';
 import { t } from './i18n.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,7 +31,9 @@ async function runVerificationOnce() {
     const data = await exportAllData();
     // Les photos sont comptées puis retirées de la copie : on vérifie la structure, pas leur recompression.
     for (const row of data.stores[STORES.TRANSACTIONS] || []) {
-      if (row.receiptBlob) { photos += 1; delete row.receiptBlob; }
+      photos += receiptsOf(row).length;
+      delete row.receiptBlob;
+      delete row.receiptExtras;
     }
     data.integrity = await computeIntegrity(data.stores);
     const json = JSON.stringify(data);

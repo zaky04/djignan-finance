@@ -16,7 +16,7 @@ import { checkWeeklyBackupReminder, importEncryptedBackup, importDoneMessage } f
 import { checkWeeklyCloudBackupReminder, checkCloudStaleness, signInWithGoogle, pullBackupFromCloud, restoreDoneMessage, restoreHadPhotoIssues,warmUpGoogleSignIn, initCloudAutoBackup } from './firebase-sync.js';
 import { seedDemoData, clearDemoData } from './demo-data.js';
 import { maybeShowInstallPrompt } from './install-prompt.js';
-import { checkAndNotify, isNotificationSupported, requestNotificationPermission } from './notifications.js';
+import { checkAndNotify, isNotificationSupported, requestNotificationPermission, scheduleEveningReminder } from './notifications.js';
 import { initI18n, t } from './i18n.js';
 import { icon as svgIcon } from './icons.js';
 
@@ -43,6 +43,7 @@ import { renderReports, initReportsModule, resetReportsPeriod } from './modules/
 import { renderShared, initSharedModule } from './modules/shared.js';
 import { renderKeptAccounts, initKeptAccountsModule } from './modules/kept-accounts.js';
 import { renderTontines, initTontinesModule } from './modules/tontines.js';
+import { renderReceipts, initReceiptsModule } from './modules/receipts.js';
 import {
   renderSettings, initSettingsModule, PROFILE_FIELDS, AUTO_LOCK_OPTIONS,
   OPTIONAL_MODULES, applyOptionalModuleVisibility, DASHBOARD_PANEL_LABELS,
@@ -72,21 +73,22 @@ const VIEW_RENDERERS = {
   shared: renderShared,
   keptAccounts: renderKeptAccounts,
   tontines: renderTontines,
+  receipts: renderReceipts,
   settings: renderSettings,
 };
 
 const VIEW_ICONS = {
   wallets: 'wallet', savings: 'jar', investments: 'chart', debts: 'ledger', tools: 'wrench', reports: 'report',
-  shared: 'people', keptAccounts: 'key', tontines: 'circle', settings: 'sliders',
+  shared: 'people', keptAccounts: 'key', tontines: 'circle', receipts: 'receipt', settings: 'sliders',
 };
 
 const VIEW_TITLES = {
   dashboard: 'Tableau de bord', wallets: 'Portefeuilles', transactions: 'Transactions', budgets: 'Budgets',
   savings: 'Épargne', investments: 'Investissements', debts: 'Dettes & créances', tools: 'Outils',
-  reports: 'Rapports', shared: 'Partage de dépenses', keptAccounts: 'Comptes gardés', tontines: 'Tontines', settings: 'Paramètres',
+  reports: 'Rapports', shared: 'Partage de dépenses', keptAccounts: 'Comptes gardés', tontines: 'Tontines', receipts: 'Mes reçus', settings: 'Paramètres',
 };
 
-const MORE_VIEWS = ['wallets', 'savings', 'investments', 'debts', 'tools', 'reports', 'shared', 'keptAccounts', 'tontines', 'settings'];
+const MORE_VIEWS = ['wallets', 'savings', 'investments', 'debts', 'receipts', 'tools', 'reports', 'shared', 'keptAccounts', 'tontines', 'settings'];
 
 let lockScreenApi = null;
 let lastActivityAt = Date.now();
@@ -303,6 +305,7 @@ function wireGlobalChrome() {
       applyEasyHome().then(() => { if (appState.currentView === 'dashboard') renderEasyHome(); });
     }
     scheduleNativeReminderSync();
+    scheduleEveningReminder(); // une opération vient peut-être d'être notée, ou le réglage restauré
   });
 }
 
@@ -934,6 +937,7 @@ async function onUnlocked({ role = 'owner' } = {}) {
   await maybeShowOnboarding();
   maybeShowInstallPrompt();
   checkAndNotify();
+  scheduleEveningReminder();
   // En premier parmi les invites au démarrage : avertir d'une sauvegarde cloud plus récente (risque
   // de doublons/données écrasées si l'utilisateur commence à saisir sur cet appareil) prime sur les
   // simples rappels de sauvegarde ci-dessous. checkCloudStaleness() ne charge le SDK Firebase que
@@ -1007,6 +1011,7 @@ async function onUnlocked({ role = 'owner' } = {}) {
     initSharedModule();
     initKeptAccountsModule();
     initTontinesModule();
+    initReceiptsModule();
     initSettingsModule();
     initSearchModule();
     wireGlobalChrome();

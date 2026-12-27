@@ -2,13 +2,13 @@
    Djignan Financial System — Recherche globale
    Cherche en mémoire (jeu de données personnel, donc petit) parmi
    transactions, portefeuilles, dettes/créances, objectifs d'épargne,
-   investissements, comptes gardés, dépenses partagées et tontines, par mots
-   ou par montant. Ouverture via l'icône loupe ou Ctrl/Cmd+K.
+   investissements, comptes gardés, dépenses partagées, projets collectifs,
+   provisions et tontines, par mots ou par montant. Ouverture via l'icône loupe ou Ctrl/Cmd+K.
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting } from '../db.js';
 import { getEnrichedTransactions } from '../ledger.js';
-import { formatCurrency, formatDate, escapeHtml, debounce, trackEscapableModal } from '../utils.js';
+import { formatCurrency, formatDate, formatMonthLabel, escapeHtml, debounce, trackEscapableModal } from '../utils.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
 // collectSearchIndex() — même piège documenté dans dashboard.js/transactions.js/debts.js/tools.js/
 // reports-extras.js.
@@ -25,6 +25,9 @@ import { openGoalModal } from './savings.js';
 import { openInvestmentModal } from './investments.js';
 import { openAccountModal } from './kept-accounts.js';
 import { openTontineDetail, potAmount } from './tontines.js';
+import { showBudgetsTab } from './budgets.js';
+import { loadProvisions } from './provisions.js';
+import { sanitizeProjects, projectTotals } from '../group-project.js';
 import { icon as svgIcon } from '../icons.js';
 
 /** Nombre de résultats affichés d'un coup ; le bouton « Afficher plus » ajoute la suite. */
@@ -43,10 +46,13 @@ const TYPE_LABELS = {
   keptAccount: 'Compte gardé',
   sharedExpense: 'Dépense partagée',
   tontine: 'Tontine',
+  groupProject: 'Projet collectif',
+  provision: 'Provision',
 };
 
-function goToView(view) {
-  document.querySelector(`[data-view-target="${view}"]`)?.click();
+function openScreenOf(item) {
+  if (item.tab) showBudgetsTab(item.tab);
+  document.querySelector(`[data-view-target="${item.view}"]`)?.click();
 }
 
 /* ---------- Correspondance (pure, testée) ---------- */
@@ -124,6 +130,12 @@ export async function collectSearchIndex() {
     tontinesEnabled ? dbGetAll(STORES.TONTINES) : Promise.resolve([]),
   ]);
 
+  const [groupProjects, provisions, baseCurrency] = await Promise.all([
+    getSetting('groupProjects', []).then(sanitizeProjects),
+    loadProvisions(),
+    getSetting('baseCurrency', 'EUR'),
+  ]);
+
   const items = [];
 
   // Les transactions sont ajoutées EN DERNIER : elles sont des milliers, et le nom d'un portefeuille
@@ -186,6 +198,31 @@ export async function collectSearchIndex() {
       amount: formatCurrency(exp.amount, exp.currency),
       amounts: [exp.amount],
       view: 'shared',
+    });
+  }
+  for (const project of groupProjects) {
+    const totals = projectTotals(project);
+    const contributions = project.contributions || [];
+    items.push({
+      type: 'groupProject', store: STORES.SETTINGS, id: project.id,
+      haystack: `${project.name} ${contributions.map((c) => `${c.who || ''} ${c.note || ''}`).join(' ')}`,
+      title: project.name,
+      sub: tr('Collecté : {amount}', { amount: formatCurrency(totals.collected, project.currency) }),
+      amount: formatCurrency(totals.target, project.currency),
+      amounts: [totals.target, totals.collected, ...contributions.map((c) => c.amount)],
+      view: 'shared',
+    });
+  }
+  for (const prov of provisions) {
+    items.push({
+      type: 'provision', store: STORES.SETTINGS, id: prov.id,
+      haystack: prov.name,
+      title: prov.name,
+      sub: prov.eventMonthKey ? tr('Provision pour {month}', { month: formatMonthLabel(prov.eventMonthKey) }) : '',
+      amount: formatCurrency(prov.targetAmount, baseCurrency),
+      amounts: [prov.targetAmount],
+      view: 'budgets',
+      tab: 'provisions', // l'écran Budgets s'ouvre sur cet onglet
     });
   }
   for (const tontine of tontines) {
@@ -256,7 +293,7 @@ function resultRowHtml(item, i) {
 const EXAMPLE_QUESTIONS = ['Combien ai-je dépensé ce mois ?', 'Qui me doit de l\'argent ?', 'Quel est mon solde ?', 'Ma plus grosse dépense ce mois ?'];
 function searchHelpHtml() {
   return `<div class="empty-state">
-    <p style="margin:0 0 10px;">${tr("Tapez un mot ou un montant pour rechercher parmi vos transactions, portefeuilles, dettes, objectifs d'épargne, investissements, comptes gardés, dépenses partagées et tontines.")}</p>
+    <p style="margin:0 0 10px;">${tr("Tapez un mot ou un montant pour rechercher parmi vos transactions, portefeuilles, dettes, objectifs d'épargne, investissements, comptes gardés, dépenses partagées, projets collectifs, provisions et tontines.")}</p>
     <p style="margin:0 0 8px;" class="fw-600">${tr('Ou posez une question :')}</p>
     <div class="qa-chips" style="justify-content:center;">${EXAMPLE_QUESTIONS.map((q) => `<button type="button" class="qa-chip search-example">${escapeHtml(tr(q))}</button>`).join('')}</div>
   </div>`;
@@ -404,7 +441,7 @@ export function openGlobalSearch() {
       const item = shown[Number(go.dataset.goIndex)];
       if (!item) return;
       close();
-      goToView(item.view);
+      openScreenOf(item);
       return;
     }
     const btn = e.target.closest('.search-result');
@@ -412,7 +449,7 @@ export function openGlobalSearch() {
     const item = shown[Number(btn.dataset.index)];
     if (!item) return;
     const edit = EDITORS[item.type];
-    if (!edit) { close(); goToView(item.view); return; }
+    if (!edit) { close(); openScreenOf(item); return; }
     const record = (await dbGetAll(item.store)).find((r) => r.id === item.id);
     if (!record) {
       // Supprimé entre-temps : on rafraîchit la liste plutôt que d'ouvrir un formulaire vide.

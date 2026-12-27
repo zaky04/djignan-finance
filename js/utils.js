@@ -303,8 +303,10 @@ export async function compressImageBlob(blob, { maxDim = 1600, quality = 0.72, s
 
 /** Ouvre un champ photo. `camera` : l'appareil photo directement ; sinon, choix d'une image déjà enregistrée. L'attribut `capture`
     est posé au moment du clic : écrit en dur dans le HTML, il empêche sur téléphone de prendre une photo existante. */
-export function pickPhoto(input, { camera = false } = {}) {
+export function pickPhoto(input, { camera = false, accept = 'image/*', multiple = false } = {}) {
   if (camera) input.setAttribute('capture', 'environment'); else input.removeAttribute('capture');
+  input.accept = accept;
+  input.multiple = multiple && !camera;
   input.click();
 }
 

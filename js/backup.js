@@ -8,6 +8,7 @@ import { STORES, dbGetAll, dbAdd, dbPut, dbBulkPut, dbWriteBatch, exportAllData,
 import { getEnrichedTransactions, guessCategoryFrom } from './ledger.js';
 import { ASSET_CLASSES, ENTRY_TYPE_LABELS } from './modules/investments.js';
 import { uuid, todayISO, currentMonthKey, downloadFile, readFileAsText, showToast, safeNumber, compressImageBlob, intlLocale, escapeHtml, ZERO_DECIMAL_CURRENCIES, trackEscapableModal } from './utils.js';
+import { receiptsOf, setReceipts, isPdf } from './receipts.js';
 import { notifyDataChanged } from './state.js';
 import { computeIntegrity, checkIntegrity } from './backup-integrity.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
@@ -72,7 +73,15 @@ export async function isLightBackupPhotos() {
 }
 async function serializeReceiptsForExport(data) {
   const profile = (await isLightBackupPhotos()) ? BACKUP_PHOTO_PROFILES.light : BACKUP_PHOTO_PROFILES.normal;
+  // Copie d'export seulement : une photo est réduite, un PDF reste tel quel (compressImageBlob n'y touche pas).
+  const encode = async (blob) => blobToDataUrl(await compressImageBlob(blob, profile));
   for (const t of data.stores?.[STORES.TRANSACTIONS] || []) {
+    if (Array.isArray(t.receiptExtras)) {
+      const urls = [];
+      for (const blob of t.receiptExtras) if (blob instanceof Blob) urls.push(await encode(blob));
+      if (urls.length) { t.receiptExtraDataUrls = urls; t.receiptOptimized = true; }
+      delete t.receiptExtras;
+    }
     if (t.receiptBlob instanceof Blob) {
       // Copie d'export seulement (les lignes viennent de dbGetAll, la base n'est pas modifiée) :
       // les photos enregistrées avant l'ajout de la compression (plusieurs Mo chacune) sont
@@ -95,11 +104,20 @@ export async function photoHash(blob) {
     `receiptHash` sur chaque transaction concernée ; les photos d'origine sont rangées dans `collected` (empreinte → Blob) pour être
     envoyées une seule fois chacune. `data.photosExternal` (dans la partie chiffrée, donc authentifié) le signale à la restauration. */
 async function externalizeReceipts(data, collected) {
+  const keep = async (blob) => {
+    const hash = await photoHash(blob);
+    if (!collected.has(hash)) collected.set(hash, blob);
+    return hash;
+  };
   for (const t of data.stores?.[STORES.TRANSACTIONS] || []) {
+    if (Array.isArray(t.receiptExtras)) {
+      const hashes = [];
+      for (const blob of t.receiptExtras) if (blob instanceof Blob) hashes.push(await keep(blob));
+      if (hashes.length) { t.receiptExtraHashes = hashes; t.receiptOptimized = true; }
+      delete t.receiptExtras;
+    }
     if (!(t.receiptBlob instanceof Blob)) continue;
-    const hash = await photoHash(t.receiptBlob);
-    if (!collected.has(hash)) collected.set(hash, t.receiptBlob);
-    t.receiptHash = hash;
+    t.receiptHash = await keep(t.receiptBlob);
     t.receiptOptimized = true; // la photo envoyée est réduite (voir cloud-photos.js) : rien à re-réduire à la restauration
     delete t.receiptBlob;
   }
@@ -111,25 +129,39 @@ async function externalizeReceipts(data, collected) {
     reste. Pour cette ligne, `receiptDataUrl` est retiré, la transaction elle-même est gardée (sans sa photo). */
 export async function deserializeReceiptsForImport(data) {
   let skipped = 0;
+  // Seule une vraie image ou un PDF encodé en data: est reconverti (jamais une URL arbitraire passée à fetch()).
+  const decode = async (url) => {
+    if (typeof url !== 'string' || !/^data:(image\/[a-z0-9.+-]+|application\/pdf);base64,/i.test(url)) return null;
+    try {
+      const blob = await dataUrlToBlob(url);
+      if (!blob || blob.size === 0) throw new Error('justificatif vide');
+      return blob;
+    } catch (err) {
+      console.warn('[backup] Justificatif illisible, ignoré (la transaction est conservée) :', err);
+      skipped++;
+      return null;
+    }
+  };
   for (const t of data.stores?.[STORES.TRANSACTIONS] || []) {
     // Un fichier de sauvegarde n'est pas une entrée fiable : un « receiptBlob » qui n'est pas un vrai Blob
     // (anciennes sauvegardes où il avait été sérialisé en {}, fichier forgé) ferait planter l'affichage du
-    // justificatif ; et seule une vraie image encodée en data: est reconvertie (jamais une URL arbitraire
-    // passée à fetch()).
+    // justificatif.
     if (t.receiptBlob && !(t.receiptBlob instanceof Blob)) delete t.receiptBlob;
     if (t.receiptDataUrl) {
-      if (typeof t.receiptDataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(t.receiptDataUrl)) {
-        try {
-          const blob = await dataUrlToBlob(t.receiptDataUrl);
-          if (!blob || blob.size === 0) throw new Error('photo vide');
-          t.receiptBlob = blob;
-        } catch (err) {
-          console.warn('[backup] Justificatif illisible, ignoré (la transaction est conservée) :', err);
-          skipped++;
-        }
-      }
+      const blob = await decode(t.receiptDataUrl);
+      if (blob) t.receiptBlob = blob;
       delete t.receiptDataUrl;
     }
+    if (t.receiptExtras !== undefined && !Array.isArray(t.receiptExtras)) delete t.receiptExtras;
+    const extras = (t.receiptExtras || []).filter((b) => b instanceof Blob);
+    if (Array.isArray(t.receiptExtraDataUrls)) {
+      for (const url of t.receiptExtraDataUrls) {
+        const blob = await decode(url);
+        if (blob) extras.push(blob);
+      }
+    }
+    delete t.receiptExtraDataUrls;
+    if (extras.length) t.receiptExtras = extras; else delete t.receiptExtras;
   }
   return skipped;
 }
@@ -179,16 +211,18 @@ export async function estimateBackupSize() {
   let photoSentBytes = 0;
   let optimizableCount = 0;
   for (const t of data.stores?.[STORES.TRANSACTIONS] || []) {
-    if (t.receiptBlob instanceof Blob) {
+    for (const blob of receiptsOf(t)) {
       photoCount++;
-      photoStoredBytes += t.receiptBlob.size;
-      // Copie allégée : toute photo est réduite à l'export, on compte sa taille typique après réduction.
+      photoStoredBytes += blob.size;
+      // Un PDF part tel quel. Copie allégée : toute photo est réduite à l'export, on compte sa taille typique après réduction.
       // Sinon : une photo déjà réduite (receiptOptimized) garde sa taille réelle ; les autres seront réduites à l'export.
-      if (light) photoSentBytes += Math.min(t.receiptBlob.size, PHOTO_ESTIMATE_CAP_LIGHT_BYTES);
-      else photoSentBytes += t.receiptOptimized ? t.receiptBlob.size : Math.min(t.receiptBlob.size, PHOTO_ESTIMATE_CAP_BYTES);
-      if (!t.receiptOptimized && t.receiptBlob.size > OPTIMIZE_MIN_BYTES) optimizableCount++;
-      delete t.receiptBlob;
+      if (isPdf(blob)) photoSentBytes += blob.size;
+      else if (light) photoSentBytes += Math.min(blob.size, PHOTO_ESTIMATE_CAP_LIGHT_BYTES);
+      else photoSentBytes += t.receiptOptimized ? blob.size : Math.min(blob.size, PHOTO_ESTIMATE_CAP_BYTES);
+      if (!t.receiptOptimized && !isPdf(blob) && blob.size > OPTIMIZE_MIN_BYTES) optimizableCount++;
     }
+    delete t.receiptBlob;
+    delete t.receiptExtras;
   }
   const otherBytes = JSON.stringify(data).length;
   // Facteurs : avec compression (format 2) le JSON de données tombe à ~0,3 de sa taille avant le base64 du chiffré (×1,34) → ~0,4 ; une
@@ -208,20 +242,21 @@ export async function estimateBackupSize() {
     réécrite séparément : une interruption en cours de route laisse simplement les photos restantes
     à réduire au prochain essai, sans rien casser. `onProgress(fait, total)` est facultatif. */
 export async function optimizeStoredReceipts(onProgress = () => {}) {
-  const candidates = (await dbGetAll(STORES.TRANSACTIONS)).filter((t) => t.receiptBlob instanceof Blob && !t.receiptOptimized && t.receiptBlob.size > OPTIMIZE_MIN_BYTES);
+  const candidates = (await dbGetAll(STORES.TRANSACTIONS)).filter((t) => !t.receiptOptimized && receiptsOf(t).some((b) => !isPdf(b) && b.size > OPTIMIZE_MIN_BYTES));
   let optimized = 0;
   let savedBytes = 0;
   for (let i = 0; i < candidates.length; i++) {
     const tx = candidates[i];
-    const before = tx.receiptBlob.size;
-    const smaller = await compressImageBlob(tx.receiptBlob);
-    // Dans tous les cas la photo est marquée comme traitée (receiptOptimized) : sans ça, une photo
-    // qu'on ne peut pas réduire davantage resterait proposée à chaque fois.
-    if (smaller !== tx.receiptBlob && smaller.size < before * 0.9) {
-      tx.receiptBlob = smaller;
-      optimized++;
-      savedBytes += before - smaller.size;
+    const blobs = [];
+    for (const blob of receiptsOf(tx)) {
+      const smaller = await compressImageBlob(blob);
+      const gain = smaller !== blob && smaller.size < blob.size * 0.9;
+      if (gain) { optimized++; savedBytes += blob.size - smaller.size; }
+      blobs.push(gain ? smaller : blob);
     }
+    // Dans tous les cas les photos sont marquées comme traitées (receiptOptimized) : sans ça, une photo
+    // qu'on ne peut pas réduire davantage resterait proposée à chaque fois.
+    setReceipts(tx, blobs);
     tx.receiptOptimized = true;
     await dbPut(STORES.TRANSACTIONS, tx);
     onProgress(i + 1, candidates.length);
@@ -614,7 +649,9 @@ const MAX_IMPORTED_AMOUNT = 1e12;
     - UN seul séparateur suivi d'EXACTEMENT 3 chiffres, avec 1 à 3 chiffres sans zéro initial devant (« 15.000 », « 1,234 ») : ambigu. Pour une devise SANS
       décimales (`zeroDecimal` : F CFA…) ce ne peut être que des milliers (« 15.000 » = 15 000 F, pas 15 F : c'était une erreur ×1000 silencieuse) ; pour une devise
       à décimales on garde la lecture décimale d'avant et on le SIGNALE (`context.ambiguous` est incrémenté) ;
-    - sinon (1, 2 ou plus de 3 chiffres après) : décimale. */
+    - sinon (1, 2 ou plus de 3 chiffres après) : décimale.
+    Quand l'utilisateur a CHOISI le format (`context.decimal` = ',' ou '.'), plus rien n'est deviné : ce signe est la décimale, l'autre
+    sépare les milliers (par groupes de 3 chiffres, sinon le montant est refusé). */
 export function parseFlexibleNumber(raw, context = {}) {
   if (raw == null) return 0;
   // Notation scientifique ("1e999") : une fois les lettres retirées elle se lirait comme un autre
@@ -622,6 +659,7 @@ export function parseFlexibleNumber(raw, context = {}) {
   if (/\d[eE][+\-]?\d/.test(String(raw))) return 0;
   let s = String(raw).trim().replace(/[^\d,.\-]/g, '');
   if (!s) return 0;
+  if (context.decimal) return parseChosenFormat(s, context.decimal);
   const commas = (s.match(/,/g) || []).length;
   const dots = (s.match(/\./g) || []).length;
   if (commas && dots) {
@@ -642,6 +680,16 @@ export function parseFlexibleNumber(raw, context = {}) {
     }
   }
   const n = parseFloat(s);
+  return Number.isFinite(n) && Math.abs(n) < MAX_IMPORTED_AMOUNT ? n : 0;
+}
+
+function parseChosenFormat(s, decimal) {
+  const group = decimal === ',' ? '.' : ',';
+  const parts = s.replace('-', '').split(decimal);
+  if (parts.length > 2 || parts[1]?.includes(group)) return 0;
+  const groups = parts[0].split(group);
+  if (groups.length > 1 && !(/^\d{1,3}$/.test(groups[0]) && groups.slice(1).every((g) => /^\d{3}$/.test(g)))) return 0;
+  const n = parseFloat(`${s.startsWith('-') ? '-' : ''}${groups.join('')}.${parts[1] ?? ''}`);
   return Number.isFinite(n) && Math.abs(n) < MAX_IMPORTED_AMOUNT ? n : 0;
 }
 
@@ -681,7 +729,8 @@ export function detectDateOrder(values) {
 
 /** Importe des lignes de relevé bancaire générique selon un mapping de colonnes choisi par
     l'utilisateur. mapping: { walletId, dateCol, noteCol, amountMode: 'single'|'debitCredit',
-    amountCol, invertSign, debitCol, creditCol, dateOrder: 'dmy'|'mdy' (deviné sur la colonne si absent) }. La catégorie est devinée via guessCategoryId()
+    amountCol, invertSign, debitCol, creditCol, dateOrder: 'dmy'|'mdy' (deviné sur la colonne si absent),
+    decimal: ',' ou '.' quand le format des nombres est choisi (deviné ligne par ligne si absent) }. La catégorie est devinée via guessCategoryId()
     (ledger.js — règles explicites de Budgets > Règles puis ressemblance avec des transactions
     déjà catégorisées, partagé avec la Saisie express), sinon laissée vide.
     Retourne { imported, skipped, invalid } — skipped compte les lignes ignorées car déjà
@@ -700,7 +749,7 @@ export async function importGenericCsvRows(rows, mapping) {
   const categorizationRules = await dbGetAll(STORES.CATEGORIZATION_RULES);
 
   // Une devise sans décimales (F CFA…) : « 15.000 » ne peut être que 15 000 ; une devise à décimales : le doute est compté et signalé (`ambiguous`).
-  const numberContext = { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(wallet.currency), ambiguous: 0 };
+  const numberContext = { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(wallet.currency), decimal: mapping.decimal || '', ambiguous: 0 };
   // Toutes les lignes lues sont écrites à la fin en UN SEUL lot atomique (voir importDjignanCsvRows) : tout ou rien, et bien plus rapide.
   const newTransactions = [];
   let skipped = 0, invalid = 0, ambiguous = 0;

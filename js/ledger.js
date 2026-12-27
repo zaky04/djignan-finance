@@ -1180,6 +1180,12 @@ export async function computeEnvelopeCarryover(categoryId, monthKey) {
 // existante ne se retraduit jamais rétroactivement.
 const RECURRING_NOTE_PREFIXES = ['récurrence : ', 'recurrence: '];
 
+/** La note d'une opération générée toute seule par une récurrence (et non notée à la main). */
+export function isRecurringNote(note) {
+  const text = String(note || '').toLowerCase();
+  return RECURRING_NOTE_PREFIXES.some((prefix) => text.startsWith(prefix));
+}
+
 /** Détecte les paiements récurrents non déclarés en Récurrences : même note + montant similaire
     apparaissant sur au moins 2 mois distincts. Exclut ce qui correspond déjà à une récurrence active. */
 export async function detectRecurringCandidates() {

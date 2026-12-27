@@ -11,6 +11,7 @@ import { isVoiceSupported, listenOnce, parseSpokenEntry } from '../voice-input.j
 import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions, findSimilarSavedTransaction } from '../quick-templates.js';
 import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT, transferReceivedAmount, transferReceivedLabel, describeExchangeRate } from '../ledger.js';
 import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, pickPhoto, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
+import { MAX_RECEIPTS, isPdf, receiptsOf, setReceipts, receiptProblem, receiptSizeLabel, openReceiptViewer } from '../receipts.js';
 import { notifyDataChanged } from '../state.js';
 import { extractReceiptDataFromImage } from '../ocr.js';
 // Aliasé en tr (pas t) : ce fichier utilise `t` comme nom de variable pour une transaction dans
@@ -100,8 +101,7 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
   const receiptInput = form.elements.receipt;
   const receiptTriggerBtn = backdrop.querySelector('#qa-receipt-trigger');
   const receiptPreviewWrap = backdrop.querySelector('#qa-receipt-preview');
-  const receiptPreviewImg = backdrop.querySelector('#qa-receipt-preview-img');
-  const receiptRemoveBtn = backdrop.querySelector('#qa-receipt-remove');
+  const receiptListEl = backdrop.querySelector('#qa-receipt-list');
   const receiptScanBtn = backdrop.querySelector('#qa-receipt-scan');
   const chipsEl = backdrop.querySelector('#qa-chips');
   const toolsEl = backdrop.querySelector('[data-field="tools"]');
@@ -115,32 +115,56 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
   let currentType = editTransaction?.type || 'expense';
   let splitMode = false;
   let allWallets = [];
-  let receiptRemoved = false;
+  // Justificatifs joints : ceux déjà enregistrés, puis les nouveaux (`isNew` : photo à réduire à l'enregistrement).
+  let attachments = receiptsOf(editTransaction).map((blob) => ({ blob, isNew: false }));
+  let thumbUrls = [];
 
-  function showReceiptPreview(blob) {
-    if (receiptPreviewImg.src.startsWith('blob:')) URL.revokeObjectURL(receiptPreviewImg.src); // l'aperçu précédent n'est plus affiché
-    receiptPreviewImg.src = URL.createObjectURL(blob);
-    receiptPreviewWrap.hidden = false;
+  function renderAttachments() {
+    thumbUrls.forEach((url) => URL.revokeObjectURL(url));
+    thumbUrls = [];
+    receiptListEl.innerHTML = attachments.map(({ blob }, i) => {
+      let thumb = `<span class="receipt-thumb receipt-thumb-pdf">PDF<small>${escapeHtml(receiptSizeLabel(blob))}</small></span>`;
+      if (!isPdf(blob)) {
+        thumbUrls.push(URL.createObjectURL(blob));
+        thumb = `<img class="receipt-thumb" src="${thumbUrls[thumbUrls.length - 1]}" alt="${tr('Aperçu du justificatif')}">`;
+      }
+      return `<div class="receipt-item">${thumb}<button type="button" class="link-btn fs-12" data-remove-receipt="${i}">${tr('Retirer')}</button></div>`;
+    }).join('');
+    receiptPreviewWrap.hidden = !attachments.length;
+    receiptScanBtn.hidden = !attachments.some((a) => !isPdf(a.blob));
   }
-  if (editTransaction?.receiptBlob) showReceiptPreview(editTransaction.receiptBlob);
+
+  function addAttachments(files) {
+    for (const file of files) {
+      const problem = receiptProblem(file);
+      if (problem) { showToast(problem); continue; }
+      if (attachments.length >= MAX_RECEIPTS) { showToast(tr('{count} pièces jointes au plus par opération.', { count: MAX_RECEIPTS })); break; }
+      attachments.push({ blob: file, isNew: true });
+    }
+    renderAttachments();
+  }
+  renderAttachments();
 
   // Boutons stylés à la place du bouton natif de <input type="file"> : son libellé ("Choisir un
   // fichier"/"Aucun fichier choisi") suit la langue du NAVIGATEUR (pas celle de la page), donc
   // notre i18n ne peut jamais le traduire. Deux boutons : appareil photo, ou photo déjà enregistrée.
   backdrop.querySelector('#qa-receipt-camera').addEventListener('click', () => pickPhoto(receiptInput, { camera: true }));
-  receiptTriggerBtn.addEventListener('click', () => pickPhoto(receiptInput));
+  receiptTriggerBtn.addEventListener('click', () => pickPhoto(receiptInput, { multiple: true }));
+  backdrop.querySelector('#qa-receipt-pdf').addEventListener('click', () => pickPhoto(receiptInput, { accept: 'application/pdf', multiple: true }));
   receiptInput.addEventListener('change', () => {
-    receiptRemoved = false;
-    if (receiptInput.files[0]) showReceiptPreview(receiptInput.files[0]);
+    const files = [...receiptInput.files];
+    receiptInput.value = ''; // la liste est tenue ici : le champ sert seulement à choisir
+    addAttachments(files);
   });
-  receiptRemoveBtn.addEventListener('click', () => {
-    receiptInput.value = '';
-    receiptRemoved = true;
-    receiptPreviewWrap.hidden = true;
+  receiptListEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove-receipt]');
+    if (!btn) return;
+    attachments.splice(Number(btn.dataset.removeReceipt), 1);
+    renderAttachments();
   });
 
   receiptScanBtn.addEventListener('click', async () => {
-    const source = receiptInput.files[0] || (!receiptRemoved && editTransaction?.receiptBlob) || null;
+    const source = attachments.find((a) => !isPdf(a.blob))?.blob || null; // la lecture du montant ne vaut que pour une photo
     if (!source) return;
     const originalLabel = receiptScanBtn.textContent;
     receiptScanBtn.textContent = tr('Analyse en cours…');
@@ -572,12 +596,12 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     const receivedAmount = crossTarget ? safeNumber(parseFloat(targetAmountInput.value)) : 0;
     if (crossTarget && !(receivedAmount > 0)) { showToast(tr('Saisissez le montant reçu (supérieur à 0).')); return; }
 
-    // Une nouvelle photo est réduite avant stockage (voir compressImageBlob) ; un justificatif déjà
-    // enregistré (édition sans nouvelle photo) est conservé tel quel.
-    const newReceipt = receiptInput.files[0] ? await compressImageBlob(receiptInput.files[0]) : null;
-    const receiptBlob = newReceipt || (receiptRemoved ? null : editTransaction?.receiptBlob || null);
-    // Marque la photo comme déjà réduite (Paramètres > « Réduire les photos » ne la reproposera pas).
-    const receiptOptimized = newReceipt ? true : (receiptRemoved ? false : !!editTransaction?.receiptOptimized);
+    // Une nouvelle photo est réduite avant stockage (compressImageBlob laisse un PDF tel quel) ; un justificatif déjà
+    // enregistré est conservé tel quel.
+    const receiptBlobs = [];
+    for (const a of attachments) receiptBlobs.push(a.isNew ? await compressImageBlob(a.blob) : a.blob);
+    // Marque les photos comme déjà réduites (Paramètres > « Réduire les photos » ne les reproposera pas).
+    const receiptOptimized = receiptBlobs.length > 0 && (attachments.every((a) => a.isNew) || !!editTransaction?.receiptOptimized);
 
     if (splitMode && type !== 'transfer') {
       const rows = [...splitList.querySelectorAll('[data-split-row]')]
@@ -594,11 +618,11 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
       const tags = parseTags(fd.get('tags'));
       // Toutes les lignes dans UNE transaction IndexedDB : sinon une interruption au milieu laissait un achat
       // scindé à moitié enregistré (solde du portefeuille faux, lignes manquantes).
-      const splitRecords = rows.map((r) => ({
+      const splitRecords = rows.map((r) => setReceipts({
         id: uuid(), type, walletId, targetWalletId: null,
-        categoryId: r.categoryId || null, amount: r.amount, date, note, tags, receiptBlob, receiptOptimized,
+        categoryId: r.categoryId || null, amount: r.amount, date, note, tags, receiptOptimized,
         reconciled: false, splitGroupId, createdAt: new Date().toISOString(),
-      }));
+      }, receiptBlobs));
       await dbWriteBatch(splitRecords.map((value) => ({ store: STORES.TRANSACTIONS, type: 'add', value })));
       for (const splitRecord of splitRecords) {
         await logAudit({ entityType: 'transaction', entityId: splitRecord.id, action: 'create', after: splitRecord, note: tr('Transaction scindée') });
@@ -625,7 +649,6 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
       date: lockedLink ? editTransaction.date : fd.get('date'),
       note: (fd.get('note') || '').trim().slice(0, 140),
       tags: parseTags(fd.get('tags')),
-      receiptBlob,
       receiptOptimized,
       // Préserve le lien vers ses lignes sœurs : ce record remplace intégralement l'ancien
       // (dbPut), donc omettre splitGroupId ici détacherait silencieusement une ligne scindée de
@@ -634,6 +657,7 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
       reconciled: editTransaction?.reconciled || false,
       createdAt: editTransaction?.createdAt || new Date().toISOString(),
     };
+    setReceipts(record, receiptBlobs);
     // Dépense exceptionnelle : un choix EXPLICITE n'est mémorisé que si l'utilisateur a touché la case (ou en avait déjà
     // un à l'ouverture) ET qu'il diffère du défaut de la catégorie. Sinon la transaction suit sa catégorie — jamais un
     // `false` déduit d'une case restée décochée, qui annulait silencieusement une catégorie exceptionnelle.
@@ -846,7 +870,7 @@ function txRowHtml(t) {
       </div>
       <div class="tx-amount amount ${cls}" data-value="${t.amount}">${sign}${formatCurrency(t.amount, currency)}</div>
       <div class="card-actions">
-        ${t.receiptBlob ? `<button type="button" class="icon-btn" data-action="view-receipt" aria-label="${tr('Voir le justificatif')}" title="${tr('Voir le justificatif')}">${RECEIPT_ICON}</button>` : ''}
+        ${receiptsOf(t).length ? `<button type="button" class="icon-btn" data-action="view-receipt" aria-label="${tr('Voir le justificatif')}" title="${tr('Voir le justificatif')}">${RECEIPT_ICON}</button>` : ''}
         <button type="button" class="icon-btn" data-action="reconcile" aria-label="${t.reconciled ? tr('Pointée (cliquer pour annuler)') : tr('Marquer comme pointée')}" title="${t.reconciled ? tr('Pointée (cliquer pour annuler)') : tr('Marquer comme pointée')}" style="color:${t.reconciled ? 'var(--pos)' : 'var(--text-faint)'}">
           ${t.reconciled ? CHECK_CIRCLE : EMPTY_CIRCLE}
         </button>
@@ -1087,11 +1111,8 @@ export function initTransactionsModule() {
     if (!t) return;
 
     if (btn.dataset.action === 'view-receipt') {
-      if (t.receiptBlob) {
-        const url = URL.createObjectURL(t.receiptBlob);
-        // Libère l'image en mémoire à la fermeture (sinon chaque justificatif consulté restait en mémoire jusqu'à la fermeture de l'application).
-        openModal(`<img src="${url}" alt="${tr('Justificatif')}" style="max-width:100%;border-radius:8px;display:block;">`, { title: tr('Justificatif'), onClose: () => URL.revokeObjectURL(url) });
-      }
+      const receipts = receiptsOf(t);
+      if (receipts.length) openReceiptViewer(receipts);
     } else if (btn.dataset.action === 'reconcile') {
       const before = { ...t };
       t.reconciled = !t.reconciled;

@@ -28,6 +28,7 @@ import {
 } from './speech-out.js';
 import { loadMonthlyRecap } from './monthly-recap.js';
 import { extractReceiptDataFromImage } from './ocr.js';
+import { getVoiceClips, playVoiceClip, stopVoiceClip, promptKeyFor } from './voice-clips.js';
 
 /** Lecteur de ticket (remplaçable dans les tests : la vraie lecture charge un moteur de plusieurs mégaoctets). */
 let readReceipt = extractReceiptDataFromImage;
@@ -543,7 +544,7 @@ export function openEasyNoteEditor({ current: currentRaw = '', placeholder = t('
   const micBtn = modal.el.querySelector('#easy-notefix-mic');
   micBtn?.addEventListener('click', () => {
     if (listening) { listening.controller.stop(); return; }
-    stopSpeaking(); // la voix de l'application ne doit pas être captée par le micro
+    stopSpeaking(); stopVoiceClip(); // la voix de l'application ne doit pas être captée par le micro
     listening = listenOnce({ lang: getLanguage(), onInterim: (text) => { input.value = text.slice(0, 140); refresh(); } });
     micBtn.classList.add('is-listening');
     micBtn.setAttribute('aria-pressed', 'true');
@@ -743,8 +744,9 @@ const KEYPAD_ROWS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 /** Ouvre la saisie guidée pour une dépense ou une recette. */
 export async function openEasyEntry(type) {
   primeSpeechForConfirmations(); // dans le geste du clic, avant tout await ; seulement si les confirmations sont lues (sinon la musique de l'utilisateur s'arrête pour rien)
-  const [allWallets, allCategories, allTx] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.CATEGORIES), dbGetAll(STORES.TRANSACTIONS)]);
+  const [allWallets, allCategories, allTx, voiceClips] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.CATEGORIES), dbGetAll(STORES.TRANSACTIONS), getVoiceClips()]);
   const isTransfer = type === 'transfer';
+  let lastPrompt = null; // consigne enregistrée déjà dite pour l'écran en cours (voice-clips.js)
   // Déplacer de l'argent : tous les portefeuilles non archivés (l'épargne aussi), vers n'importe quel autre. Si les devises diffèrent, une étape
   // « Combien arrive ? » demande le montant reçu (voir transferReceivedAmount, ledger.js).
   const pool = allWallets.filter((w) => !w.archived);
@@ -788,7 +790,7 @@ export async function openEasyEntry(type) {
 
   let listening = null; // dictée de la note en cours : arrêtée à la fermeture de la fenêtre et avant tout nouveau dessin de l'écran « C'est bon ? »
   let closed = false;
-  const modal = openModal('<div id="easy-step"></div>', { title, onClose: () => { closed = true; listening?.controller.stop(); stopSpeaking(); setPhoto(null); } });
+  const modal = openModal('<div id="easy-step"></div>', { title, onClose: () => { closed = true; listening?.controller.stop(); stopSpeaking(); stopVoiceClip(); setPhoto(null); } });
   modal.el.querySelector('.modal-card').classList.add('easy-modal');
   const stepEl = modal.el.querySelector('#easy-step');
 
@@ -809,8 +811,15 @@ export async function openEasyEntry(type) {
     else if (state.step === 'splitcat') renderSplitCategoryStep(body);
     else if (state.step === 'splitamt') renderSplitAmountStep(body);
     else renderConfirmStep(body);
+    // Consigne enregistrée dans la langue de l'utilisateur : dite à l'arrivée sur l'écran, puis à la demande.
+    const prompt = promptKeyFor(state.step, type);
+    if (prompt && voiceClips[prompt]) {
+      body.insertAdjacentHTML('afterbegin', `<button type="button" class="btn btn-ghost easy-btn easy-replay">${icon('speaker', 22)} ${escapeHtml(t('Réécouter'))}</button>`);
+      body.querySelector('.easy-replay').addEventListener('click', () => { stopSpeaking(); playVoiceClip(prompt, voiceClips); });
+    }
+    if (prompt !== lastPrompt) { lastPrompt = prompt; playVoiceClip(prompt, voiceClips); }
   }
-  const go = (step) => { stopSpeaking(); state.step = step; render(); };
+  const go = (step) => { stopSpeaking(); stopVoiceClip(); state.step = step; render(); };
 
   function renderWalletStep(body) {
     body.innerHTML = `
@@ -1217,7 +1226,7 @@ export async function openEasyEntry(type) {
     const micBtn = body.querySelector('#easy-note-mic');
     micBtn?.addEventListener('click', () => {
       if (listening) { listening.controller.stop(); return; }
-      stopSpeaking(); // la voix de l'application ne doit pas être captée par le micro
+      stopSpeaking(); stopVoiceClip(); // la voix de l'application ne doit pas être captée par le micro
       const session = listenOnce({ lang: getLanguage(), onInterim: (text) => { noteInput.value = text.slice(0, 140); } });
       listening = session;
       micBtn.classList.add('is-listening');
@@ -1271,12 +1280,13 @@ export async function openEasyEntry(type) {
       showToast(t('Enregistré.'), {
         actionLabel: t('Annuler'),
         onAction: async () => {
-          stopSpeaking();
+          stopSpeaking(); stopVoiceClip();
           if (isSplit) await undoRecordedSplit(record, t('Saisie guidée (annulation)')); else await undoRecordedTemplate(record, t('Saisie guidée (annulation)'));
           notifyDataChanged('transactions');
           showToast(t('Annulé.'));
         },
       });
+      await playVoiceClip('saved', voiceClips); // la phrase enregistrée d'abord, puis le solde si la lecture est activée
       if (await isSpeakConfirmationsEnabled()) {
         speak(isTransfer
           ? buildTransferSavedSpeech({ amount: n, currency: cur, fromName: walletName, toName: targetName, balance: await getWalletBalance(walletId), ...receivedSaid })

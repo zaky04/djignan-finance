@@ -10,22 +10,23 @@ import { changePin, isBiometricAvailable, isBiometricConfigured, registerBiometr
 import { verifyBackup, getLastBackupVerification } from '../backup-verify.js';
 import {
   exportJsonBackup, importJsonBackup, exportEncryptedBackup, importEncryptedBackup,
-  analyzeTransactionsCsv, importDjignanCsvRows, importGenericCsvRows, exportTransactionsCsv,
+  analyzeTransactionsCsv, importDjignanCsvRows, importGenericCsvRows, parseFlexibleNumber, exportTransactionsCsv,
   isFileSystemAccessSupported, chooseAutoBackupDirectory, getAutoBackupDirectory, clearAutoBackupDirectory,
   estimateBackupSize, optimizeStoredReceipts, formatBytes, importDoneMessage,
   getAutoBackupLastError, reauthorizeAutoBackupDirectory, detectDateOrder,
 } from '../backup.js';
-import { isNotificationSupported, getNotificationPermission, requestNotificationPermission, checkAndNotify } from '../notifications.js';
+import { isNotificationSupported, getNotificationPermission, requestNotificationPermission, checkAndNotify, getEveningReminder, scheduleEveningReminder, EVENING_HOURS } from '../notifications.js';
 import { renderCloudBackupSection } from '../firebase-sync.js';
 import { isStandalone, isIOS, isSafari, isAndroid, hasDeferredPrompt, triggerInstall, resetInstallPromptSnooze } from '../install-prompt.js';
 import { DASHBOARD_PANEL_DEFAULTS, BUDGET_ALERT_THRESHOLD_DEFAULTS } from './dashboard.js';
-import { escapeHtml, formatDate, localISODate, CURRENCIES, openModal, confirmDialog, confirmReplaceAllData, showToast } from '../utils.js';
+import { escapeHtml, formatDate, localISODate, CURRENCIES, openModal, confirmDialog, confirmReplaceAllData, showToast, ZERO_DECIMAL_CURRENCIES } from '../utils.js';
 import { notifyDataChanged, appState } from '../state.js';
 import { getUiMode, setUiMode } from '../ui-mode.js';
 import { PALETTES, DEFAULT_PALETTE, isPalette, applyPalette, applyTheme } from '../themes.js';
 import { isEasyHomeEnabled, setEasyHome } from '../easy-home.js';
 import { isSpeechSupported, speak, primeSpeech, setSpeakConfirmationsCache } from '../speech-out.js';
-import { isNativeReminderSupported, enableNativeReminders, disableNativeReminders } from '../native-reminders.js';
+import { isRecordingSupported, openVoiceRecorder } from '../voice-clips.js';
+import { isNativeReminderSupported, enableNativeReminders, disableNativeReminders, syncNativeReminders, requestNativeReminderPermission } from '../native-reminders.js';
 import { t, getLanguage, setLanguage } from '../i18n.js';
 
 function hiddenFileInput(accept, onFile) {
@@ -37,6 +38,8 @@ function hiddenFileInput(accept, onFile) {
   document.body.appendChild(input);
   return input;
 }
+
+const looksLikeDate = (v) => /^\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}$/.test(v);
 
 function openCsvMappingModal(analysis) {
   const { headerCells, rows } = analysis;
@@ -61,6 +64,14 @@ function openCsvMappingModal(analysis) {
           <option value="debitCredit">${t('Deux colonnes séparées (Débit / Crédit)')}</option>
         </select>
       </div>
+      <div class="form-row"><label for="csv-map-decimal">${t('Format des nombres')}</label>
+        <select name="decimal" id="csv-map-decimal">
+          <option value="">${t('Automatique')}</option>
+          <option value=",">${t('Virgule pour les centimes (1.234,56)')}</option>
+          <option value=".">${t('Point pour les centimes (1,234.56)')}</option>
+        </select>
+        <p class="fs-12 c-muted mt-4" id="csv-map-decimal-hint" aria-live="polite"></p>
+      </div>
       <div id="csv-map-single-fields">
         <div class="form-row"><label>${t('Colonne Montant')}</label><select name="amountCol">${colOptions}</select></div>
         <label style="display:flex;align-items:center;gap:8px;" class="fs-13 mb-14"><input type="checkbox" name="invertSign"> ${t('Inverser le signe (si les dépenses sont positives dans ce fichier)')}</label>
@@ -72,12 +83,40 @@ function openCsvMappingModal(analysis) {
       <button type="submit" class="btn btn-primary btn-block">${t('Importer')}</button>
     </form>`, { title: t('Associer les colonnes du CSV') });
 
+  // Aperçu : comment le montant le plus douteux du fichier sera lu, avec le format et le portefeuille choisis.
+  let walletRows = [];
+  const showNumberExample = () => {
+    const el = modal.el.querySelector('#csv-map-decimal-hint');
+    const form = modal.el.querySelector('#csv-mapping-form');
+    const cols = form.elements.amountMode.value === 'debitCredit'
+      ? [Number(form.elements.debitCol.value), Number(form.elements.creditCol.value)]
+      : [Number(form.elements.amountCol.value)];
+    const values = rows.flatMap((row) => cols.map((i) => String(row[i] ?? '').trim())).filter((v) => /\d/.test(v) && !looksLikeDate(v));
+    const sample = values.find((v) => /\d[.,]\d{3}(?!\d)/.test(v)) || values[0];
+    if (!sample) { el.textContent = ''; return; }
+    const currency = walletRows.find((w) => w.id === form.elements.walletId.value)?.currency;
+    const read = parseFlexibleNumber(sample, { zeroDecimal: ZERO_DECIMAL_CURRENCIES.has(currency), decimal: form.elements.decimal.value });
+    el.textContent = read
+      ? t('Exemple tiré du fichier : « {raw} » sera lu {value}.', { raw: sample, value: read.toLocaleString(getLanguage() === 'en' ? 'en-US' : 'fr-FR', { maximumFractionDigits: 3 }) })
+      : t('Exemple tiré du fichier : « {raw} » ne peut pas être lu avec ce format.', { raw: sample });
+  };
+  modal.el.querySelector('#csv-mapping-form').addEventListener('change', showNumberExample);
+
+  // Colonne du montant proposée d'emblée : la première faite de nombres (sinon c'était la première colonne, souvent la date).
+  const numeric = headerCells.findIndex((_, i) => {
+    const filled = rows.map((row) => String(row[i] ?? '').trim()).filter(Boolean);
+    return filled.length > 0 && filled.every((v) => !looksLikeDate(v) && /^[-+()\d\s.,]+(\D{0,5})?$/.test(v) && /\d/.test(v));
+  });
+  if (numeric >= 0) modal.el.querySelector('[name="amountCol"]').value = String(numeric);
+
   (async () => {
     const wallets = (await dbGetAll(STORES.WALLETS)).filter((w) => !w.archived);
+    walletRows = wallets;
     const walletSelect = modal.el.querySelector('#csv-map-wallet');
     walletSelect.innerHTML = wallets.length
       ? wallets.map((w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency)})</option>`).join('')
       : `<option value="">${t("Créez un portefeuille d'abord")}</option>`;
+    showNumberExample();
   })();
 
   // Format deviné sur la colonne choisie ; l'utilisateur garde le dernier mot.
@@ -109,6 +148,7 @@ function openCsvMappingModal(analysis) {
       walletId: fd.get('walletId'),
       dateCol: parseInt(fd.get('dateCol'), 10),
       dateOrder: fd.get('dateOrder'),
+      decimal: fd.get('decimal'),
       noteCol: fd.get('noteCol') !== '' ? parseInt(fd.get('noteCol'), 10) : null,
       amountMode: fd.get('amountMode'),
       amountCol: parseInt(fd.get('amountCol'), 10),
@@ -552,6 +592,7 @@ async function renderNotificationsSection(container) {
   const supported = isNotificationSupported();
   const permission = getNotificationPermission();
   const thresholds = { ...BUDGET_ALERT_THRESHOLD_DEFAULTS, ...(await getSetting('budgetAlertThresholds', {})) };
+  const evening = await getEveningReminder();
 
   let statusHtml;
   if (!supported) {
@@ -577,7 +618,38 @@ async function renderNotificationsSection(container) {
           <input type="number" min="1" max="100" aria-label="${t('Seuil critique (%)')}" id="threshold-danger" value="${thresholds.danger}" style="width:60px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt);text-align:right;"> ${t('% dépassement')}
         </span>
       </div>
+      <div class="stat-row mt-10" style="align-items:center;">
+        <label class="stat-row-label" for="evening-enabled" style="display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" id="evening-enabled" ${evening.enabled ? 'checked' : ''}> ${t('Rappel du soir pour noter mes dépenses')}
+        </label>
+        <select id="evening-hour" aria-label="${t('Heure du rappel du soir')}">
+          ${EVENING_HOURS.map((h) => `<option value="${h}" ${h === evening.hour ? 'selected' : ''}>${h} h</option>`).join('')}
+        </select>
+      </div>
+      <p class="fs-12 c-muted mt-4">${isNativeReminderSupported()
+        ? t("Il arrive même quand l'application est fermée, sauf si vous avez déjà noté quelque chose ce jour-là.")
+        : t("Dans le navigateur, il n'arrive que si Djignan est ouvert. Dans l'application Android, il arrive même application fermée.")}</p>
     </div>`;
+
+  const saveEvening = async (enabled) => {
+    const hour = Number(container.querySelector('#evening-hour').value);
+    if (enabled) {
+      const allowed = isNativeReminderSupported()
+        ? await requestNativeReminderPermission()
+        : isNotificationSupported() && (getNotificationPermission() === 'granted' || (await requestNotificationPermission()) === 'granted');
+      if (!allowed) {
+        showToast(t('Autorisez les notifications pour recevoir ce rappel.'));
+        renderNotificationsSection(container);
+        return;
+      }
+    }
+    await setSetting('eveningReminder', { enabled, hour });
+    showToast(enabled ? t('Rappel du soir à {hour} h.', { hour }) : t('Rappel du soir désactivé.'));
+    await Promise.all([syncNativeReminders(), scheduleEveningReminder()]);
+    renderNotificationsSection(container);
+  };
+  container.querySelector('#evening-enabled').addEventListener('change', (e) => saveEvening(e.target.checked));
+  container.querySelector('#evening-hour').addEventListener('change', () => saveEvening(container.querySelector('#evening-enabled').checked));
 
   container.querySelector('#notif-enable-btn')?.addEventListener('click', async () => {
     const perm = await requestNotificationPermission();
@@ -979,7 +1051,10 @@ async function renderEasyHomeSection(container) {
         ? `<button type="button" class="btn btn-ghost mt-8" id="speech-test-btn">${t('Tester la voix')}</button>
            <p class="fs-12 c-muted mt-8">${t("La voix vient de votre téléphone ou ordinateur. Si vous n'entendez rien, vérifiez le volume et qu'une voix est installée dans les réglages du système.")}</p>`
         : `<p class="fs-12 c-muted mt-8">${t("La lecture à voix haute n'est pas disponible sur cet appareil.")}</p>`}
+      ${isRecordingSupported() ? `<button type="button" class="btn btn-ghost mt-8" id="voice-record-btn">${t('Enregistrer les consignes dans votre langue')}</button>
+      <p class="fs-12 c-muted mt-8">${t('Vous ou un proche dites les phrases de la saisie guidée ; elles sont ensuite jouées à chaque étape.')}</p>` : ''}
     </div>`;
+  container.querySelector('#voice-record-btn')?.addEventListener('click', () => openVoiceRecorder());
   container.querySelector('#easy-home-toggle').addEventListener('change', async (e) => {
     await setEasyHome(e.target.checked);
     showToast(e.target.checked ? t('Accueil facile activé.') : t('Accueil facile désactivé.'));

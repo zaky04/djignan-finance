@@ -662,13 +662,17 @@ function showCloudBackupReminderModal(urgent = false) {
     introuvables ou illisibles — la restauration continue sans elles, jamais bloquée par une photo. */
 async function restoreExternalPhotos(data, firestoreMod, user, passphrase, onProgress) {
   const rows = data.stores?.[STORES.TRANSACTIONS] || [];
-  const wanted = [...new Set(rows.map((r) => r.receiptHash).filter((h) => typeof h === 'string' && /^[0-9a-f]{32}$/.test(h)))];
+  const extraHashes = (r) => (Array.isArray(r.receiptExtraHashes) ? r.receiptExtraHashes : []);
+  const wanted = [...new Set(rows.flatMap((r) => [r.receiptHash, ...extraHashes(r)]).filter((h) => typeof h === 'string' && /^[0-9a-f]{32}$/.test(h)))];
   const chunksRef = firestoreMod.collection(firebaseDb, 'backups', user.uid, 'chunks');
   const { blobs, missing } = await downloadPhotos({
     store: firestorePhotoStore(firestoreMod, chunksRef), passphrase, hashes: wanted,
     onProgress: ({ done, total }) => { if (total) onProgress(t('Récupération des photos… {done}/{total}', { done, total })); },
   });
   for (const r of rows) {
+    const extras = extraHashes(r).map((h) => blobs.get(h)).filter(Boolean);
+    if (extras.length) r.receiptExtras = extras;
+    delete r.receiptExtraHashes;
     if (r.receiptHash === undefined) continue;
     const blob = blobs.get(r.receiptHash);
     if (blob) r.receiptBlob = blob;
