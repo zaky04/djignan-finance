@@ -5026,3 +5026,11 @@ la page. `syncNativeReminders` enchaîne désormais sur une file (`queue = queue
 
 **Non essayé** : sur un vrai téléphone (notification du soir, micro dans l'APK, photos multiples, PDF). **Limite connue** : l'APK ne sait
 pas ouvrir un PDF (il le conserve et le sauvegarde). L'APK et l'application Windows sont à reconstruire.
+
+### 27 décembre 2026 (suite) — Rappels Android : rien n'était programmé (v237), APK et Windows 1.2.0
+
+- **Trouvé en essayant l'APK sur émulateur (Android 16)** : le plugin `@capacitor/local-notifications` 8.3 demande par défaut une « alarme
+  exacte ». Sans cette autorisation (refusée d'office depuis Android 14), `schedule()` ouvrait l'écran « Alarmes et rappels » des réglages et
+  **rien n'était programmé** — pour le rappel du soir comme, d'après le code, pour les rappels d'échéances, à chaque changement de données.
+- Corrigé : `toNotification` (`js/native-reminders.js`) envoie `isExactNotification: false`. Contrepartie : le rappel peut arriver un peu
+  après l'heure choisie. Test ajouté.

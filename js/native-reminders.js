@@ -114,6 +114,19 @@ export function buildEveningPlan({ hour, notedToday = false, now = new Date(), d
   return plan;
 }
 
+/** Une entrée du plan sous la forme attendue par le plugin. `isExactNotification: false` est indispensable : sans lui, le plugin
+    réclame une « alarme exacte » et, faute de cette autorisation (refusée d'office depuis Android 14), ouvre un écran des réglages
+    à chaque recalcul sans rien programmer. Un rappel de ce genre supporte d'arriver avec un peu de retard. Pure, testée. */
+export function toNotification(entry) {
+  return {
+    id: reminderId(entry.key),
+    title: entry.title,
+    body: entry.body,
+    isExactNotification: false,
+    schedule: { at: entry.at, allowWhileIdle: true },
+  };
+}
+
 let queue = Promise.resolve(0);
 
 /** Recalcule et reprogramme tous les rappels. Renvoie le nombre programmé (0 si non supporté ou
@@ -148,7 +161,7 @@ async function runSync() {
 
     // Annule tout ce que ce module avait programmé (identifiants mémorisés), puis reprogramme.
     if (previous.length) await lib.cancel({ notifications: previous.map((id) => ({ id })) });
-    const notifications = plan.map((p) => ({ id: reminderId(p.key), title: p.title, body: p.body, schedule: { at: p.at, allowWhileIdle: true } }));
+    const notifications = plan.map(toNotification);
     if (notifications.length) await lib.schedule({ notifications });
     await setSetting('nativeReminderIds', notifications.map((n) => n.id));
     return notifications.length;

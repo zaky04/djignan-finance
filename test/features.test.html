@@ -3005,6 +3005,7 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   eq('rappel du soir : un par jour à l\'heure choisie', plan.map((r) => [r.key, r.at.getHours()]), [['evening-2026-12-10', 20], ['evening-2026-12-11', 20], ['evening-2026-12-12', 20]]);
   eq('rappel du soir : rien aujourd\'hui si c\'est déjà noté ou l\'heure passée', [NR.buildEveningPlan({ hour: 20, notedToday: true, now: new Date(2026, 11, 10, 18), days: 2 }).length, NR.buildEveningPlan({ hour: 20, now: new Date(2026, 11, 10, 21), days: 2 }).length], [1, 1]);
   eq('rappel du soir : désactivé par défaut, à 20 h', await N.getEveningReminder(), { enabled: false, hour: 20 });
+  eq('rappels : jamais d\'alarme exacte (sinon Android ouvre ses réglages et rien n\'est programmé)', plan.map(NR.toNotification).map((n) => [n.isExactNotification, n.schedule.allowWhileIdle, Number.isInteger(n.id)]), [[false, true, true], [false, true, true], [false, true, true]]);
 
   // Appels successifs hors application Android : chacun doit se terminer (une boucle sans fin figeait toute la page)
   eq('rappels : trois recalculs d\'affilée se terminent', [await NR.syncNativeReminders(), await NR.syncNativeReminders(), await NR.syncNativeReminders()], [0, 0, 0]);
