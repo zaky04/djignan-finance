@@ -2,7 +2,7 @@
 
 > Ce fichier sert de mémoire du projet pour toute personne (ou IA) qui reprend le développement.
 > À tenir à jour à chaque session de travail significative : ce qui a été fait, pourquoi, et ce qui reste ouvert.
-> Dernière mise à jour : **27 décembre 2026** (les entrées les plus récentes du journal sont à la fin du fichier).
+> Dernière mise à jour : **28 décembre 2026** (les entrées les plus récentes du journal sont à la fin du fichier).
 
 ## 1. C'est quoi ce projet
 
@@ -5034,3 +5034,21 @@ pas ouvrir un PDF (il le conserve et le sauvegarde). L'APK et l'application Wind
   **rien n'était programmé** — pour le rappel du soir comme, d'après le code, pour les rappels d'échéances, à chaque changement de données.
 - Corrigé : `toNotification` (`js/native-reminders.js`) envoie `isExactNotification: false`. Contrepartie : le rappel peut arriver un peu
   après l'heure choisie. Test ajouté.
+
+### 28 décembre 2026 — Les mouvements d'un investissement se modifient (v238)
+
+Signalé par l'utilisateur : impossible de modifier un apport ou un bénéfice (dividende), ni dans
+Investissements (l'historique n'offrait que la suppression, le capital initial était figé) ni dans
+Transactions (montant, date et portefeuille verrouillés).
+
+- Nouveau `js/investment-edit.js` : `saveMovement` écrit ensemble (une seule transaction IndexedDB)
+  l'entrée d'historique, les transactions de portefeuille, les réinvestissements, le prêt et la fiche.
+  Le total suit la **différence** de chaque part modifiée.
+- Investissements : crayon sur chaque ligne d'historique ; le formulaire « Modifier » change aussi le
+  capital initial, le portefeuille et la date d'achat.
+- Transactions : une transaction liée à un investissement a montant, date et portefeuille libres
+  (même devise seulement) ; le type reste figé. Les autres liens (dette, tontine, partage, projet)
+  restent verrouillés.
+- Un apport issu d'un dividende réinvesti se modifie par son dividende d'origine.
+- **Reste vrai** : modifier le montant d'un prêt depuis Dettes & créances ne change ni l'apport ni le
+  capital de l'investissement.

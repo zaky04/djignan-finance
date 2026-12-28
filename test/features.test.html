@@ -3019,6 +3019,66 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Modifier un mouvement d'investissement (historique ou transaction) ----------
+{
+  const M = await import('../js/investment-edit.js');
+  const dbm = await import('../js/db.js');
+  await wipeAllData();
+  for (const [id, currency] of [['w-i1', 'XOF'], ['w-i2', 'XOF'], ['w-eur', 'EUR']]) await dbAdd(STORES.WALLETS, { id, name: id, type: 'cash', currency, initialBalance: 0, archived: false });
+  await dbAdd(STORES.INVESTMENTS, { id: 'inv', name: 'Taxi', currency: 'XOF', assetClass: 'flotte', capitalInvested: 1000, walletId: 'w-i1', createdAt: '2026-01-10T09:00:00.000Z' });
+  await dbAdd(STORES.TRANSACTIONS, { id: 'buy', type: 'expense', walletId: 'w-i1', amount: 1000, date: '2026-01-10', note: 'Achat', investmentId: 'inv', investmentMovementType: 'purchase' });
+  const linked = (id, entryId, walletId, amount, type) => ({ id, type: type === 'contribution' ? 'expense' : 'income', walletId, amount, date: '2026-02-01', note: 'lié', investmentId: 'inv', investmentEntryId: entryId, investmentMovementType: type });
+  await dbAdd(STORES.INVESTMENT_ENTRIES, { id: 'app', investmentId: 'inv', type: 'contribution', amount: 500, date: '2026-02-01', note: '', walletId: null });
+  await dbAdd(STORES.TRANSACTIONS, linked('app-1', 'app', 'w-i1', 300, 'contribution'));
+  await dbAdd(STORES.TRANSACTIONS, linked('app-2', 'app', 'w-i2', 200, 'contribution'));
+  const tx = async (id) => (await dbm.dbGet(STORES.TRANSACTIONS, id));
+  const entry = async (id) => (await dbm.dbGet(STORES.INVESTMENT_ENTRIES, id));
+  const inv = async () => (await dbm.dbGet(STORES.INVESTMENTS, 'inv'));
+  const refused = async (fn) => { try { await fn(); return false; } catch { return true; } };
+
+  // Depuis Transactions : une ligne d'un apport réparti
+  let m = await M.movementOfTransaction(await tx('app-1'));
+  await M.saveMovement(m, { date: '2026-02-05', parts: [{ id: 'app-1', amount: 350, walletId: 'w-i1' }] }, { txRecord: { ...await tx('app-1'), amount: 350, date: '2026-02-05', note: 'corrigé' } });
+  eq('apport modifié depuis la transaction : l\'historique suit la différence', [(await entry('app')).amount, (await entry('app')).date], [550, '2026-02-05']);
+  eq('apport modifié depuis la transaction : la note saisie est gardée, l\'autre ligne change de date', [(await tx('app-1')).note, (await tx('app-2')).date, (await tx('app-2')).amount], ['corrigé', '2026-02-05', 200]);
+
+  // Portefeuille d'une autre devise et montant nul refusés, sans rien écrire
+  m = await M.loadEntryMovement('app');
+  ok('apport : portefeuille d\'une autre devise refusé', await refused(() => M.saveMovement(m, { parts: [{ id: 'app-1', amount: 350, walletId: 'w-eur' }] })));
+  ok('apport : montant nul refusé', await refused(() => M.saveMovement(m, { parts: [{ id: 'app-1', amount: 0, walletId: 'w-i1' }] })));
+  eq('refus : rien n\'a changé', [(await tx('app-1')).walletId, (await entry('app')).amount], ['w-i1', 550]);
+
+  // Dividende en partie réinvesti
+  await dbAdd(STORES.INVESTMENT_ENTRIES, { id: 'div', investmentId: 'inv', type: 'dividend', amount: 100, date: '2026-03-01', note: '', walletId: null });
+  await dbAdd(STORES.INVESTMENT_ENTRIES, { id: 're', investmentId: 'inv', type: 'contribution', amount: 40, date: '2026-03-01', note: 'réinvesti', walletId: null, sourceEntryId: 'div' });
+  await dbAdd(STORES.TRANSACTIONS, linked('div-1', 'div', 'w-i1', 60, 'dividend'));
+  m = await M.loadEntryMovement('div');
+  await M.saveMovement(m, { note: 'bénéfice de mars', parts: [{ id: 'div-1', amount: 90, walletId: 'w-i2' }, { id: 're', amount: 50 }] });
+  eq('dividende modifié : total, portefeuille et réinvestissement', [(await entry('div')).amount, (await entry('div')).note, (await tx('div-1')).walletId, (await tx('div-1')).amount, (await entry('re')).amount], [140, 'bénéfice de mars', 'w-i2', 90, 50]);
+
+  // Valorisation : aucun portefeuille, le montant seul change (0 = perte totale)
+  await dbAdd(STORES.INVESTMENT_ENTRIES, { id: 'val', investmentId: 'inv', type: 'valuation', amount: 1800, date: '2026-04-01', note: '' });
+  await M.saveMovement(await M.loadEntryMovement('val'), { total: 0 });
+  eq('valorisation modifiée', (await entry('val')).amount, 0);
+
+  // Apport financé par un prêt : le prêt suit, sans pouvoir passer sous ce qui est remboursé
+  await dbAdd(STORES.DEBTS, { id: 'loan', type: 'debt', personName: 'Banque', principal: 400, currency: 'XOF', startDate: '2026-05-01', status: 'active', investmentId: 'inv' });
+  await dbAdd(STORES.DEBT_PAYMENTS, { id: 'pay', debtId: 'loan', amount: 250, date: '2026-05-10' });
+  await dbAdd(STORES.INVESTMENT_ENTRIES, { id: 'fin', investmentId: 'inv', type: 'contribution', amount: 400, date: '2026-05-01', note: '', loanDebtId: 'loan' });
+  ok('prêt : plus petit que le déjà remboursé refusé', await refused(async () => M.saveMovement(await M.loadEntryMovement('fin'), { loanAmount: 200 })));
+  await M.saveMovement(await M.loadEntryMovement('fin'), { loanAmount: 250, date: '2026-05-02' });
+  const loan = await dbm.dbGet(STORES.DEBTS, 'loan');
+  eq('prêt modifié : montant, statut, date et apport', [loan.principal, loan.status, loan.startDate, (await entry('fin')).amount], [250, 'paid', '2026-05-02', 250]);
+
+  // Capital initial : la transaction d'achat suit, la date d'achat aussi
+  m = await M.loadPurchaseMovement(await inv());
+  await M.saveMovement(m, { date: '2026-01-20', parts: [{ id: 'buy', amount: 1200, walletId: 'w-i2' }] }, { investmentRecord: { ...await inv(), name: 'Taxi 2' } });
+  const after = await inv();
+  eq('capital initial modifié', [after.name, after.capitalInvested, after.walletId, after.createdAt.slice(0, 10), (await tx('buy')).amount, (await tx('buy')).walletId, (await tx('buy')).date], ['Taxi 2', 1200, 'w-i2', '2026-01-20', 1200, 'w-i2', '2026-01-20']);
+  eq('transaction liée dont l\'entrée n\'existe plus : pas de modification possible', await M.movementOfTransaction({ id: 'x', investmentId: 'inv', investmentEntryId: 'disparue' }), null);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

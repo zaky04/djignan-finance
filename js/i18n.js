@@ -781,8 +781,6 @@ const EN = {
   "Mensualité à encaisser":
     "Instalment to collect",
   'Récurrence réactivée : prochaine échéance le {date}.': 'Recurring entry resumed: next occurrence on {date}.',
-  "Le capital initial et la devise ne peuvent plus changer : l'achat a déjà été enregistré. Utilisez l'historique (apport, retrait, valorisation).":
-    'Initial capital and currency can no longer change: the purchase is already recorded. Use the history (contribution, withdrawal, valuation).',
   'Le type et la devise ne peuvent plus changer : des mouvements de portefeuille y sont liés. Supprimez cette dette et recréez-la.':
     'Type and currency can no longer change: wallet movements are linked to it. Delete this debt and recreate it.',
   'Inactif': 'Inactive',
@@ -945,6 +943,17 @@ const EN = {
   'Investissement créé.': 'Investment created.',
   'Historique — {name}': 'History — {name}',
   'Aucun historique pour le moment.': 'No history yet.',
+  "Réinvesti dans « {name} »": "Reinvested in “{name}”",
+  "Hors portefeuille": "Outside wallets",
+  "Total : {amount}": "Total: {amount}",
+  "Date d'achat": "Purchase date",
+  "Entrée modifiée.": "Entry updated.",
+  "Cet apport vient d'un dividende réinvesti : voici le dividende d'origine.": "This contribution comes from a reinvested dividend: here is the original dividend.",
+  "La devise ne peut plus changer : l'achat a déjà été enregistré.": "The currency can no longer change: the purchase has already been recorded.",
+  "Choisissez un portefeuille en {currency}.": "Choose a wallet in {currency}.",
+  "Le prêt ne peut pas être inférieur à ce qui est déjà remboursé ({amount}).": "The loan cannot be lower than what has already been repaid ({amount}).",
+  "Mouvement d'investissement modifié": "Investment movement updated",
+  "Cette transaction est liée à un investissement : le montant, la date et le portefeuille modifiés ici sont reportés dans son historique. Le type ne se change pas.": "This transaction is linked to an investment: the amount, date and wallet changed here are carried over to its history. The type cannot change.",
   'Entrée ajoutée.': 'Entry added.',
   "Supprimer cette entrée d'historique ?": 'Delete this history entry?',
   'Entrée supprimée.': 'Entry deleted.',

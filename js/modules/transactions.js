@@ -10,6 +10,7 @@ import { openSmsImportModal, initSmsImport } from './sms-import.js';
 import { isVoiceSupported, listenOnce, parseSpokenEntry } from '../voice-input.js';
 import { getTemplates, addTemplate, removeTemplate, computeFrequentSuggestions, findSimilarSavedTransaction } from '../quick-templates.js';
 import { getEnrichedTransactions, guessCategoryId, checkUnusualExpense, isDailyWallet, computeExceptionalShare, EXCEPTIONAL_SHARE_WARNING_PCT, transferReceivedAmount, transferReceivedLabel, describeExchangeRate } from '../ledger.js';
+import { movementOfTransaction, saveMovement } from '../investment-edit.js';
 import { uuid, formatCurrency, formatDate, formatMonthLabel, escapeHtml, todayISO, currentMonthKey, monthKeyOffset, openModal, confirmDialog, showToast, safeNumber, compressImageBlob, pickPhoto, ZERO_DECIMAL_CURRENCIES, onceSubmit, trackEscapableModal } from '../utils.js';
 import { MAX_RECEIPTS, isPdf, receiptsOf, setReceipts, receiptProblem, receiptSizeLabel, openReceiptViewer } from '../receipts.js';
 import { notifyDataChanged } from '../state.js';
@@ -42,7 +43,9 @@ const RECEIPT_ICON = svgIcon('receipt', 16);
    montant, sa date, son portefeuille et son type sont aussi portés par l'élément d'origine (remboursement,
    apport, cotisation…). Les modifier ici désynchroniserait les deux (le solde du portefeuille ne
    correspondrait plus à la dette ou à l'investissement) ; la supprimer ici laisserait l'élément orphelin.
-   On les verrouille donc : seuls la note, les étiquettes, la catégorie et le justificatif restent libres. */
+   On les verrouille donc : seuls la note, les étiquettes, la catégorie et le justificatif restent libres.
+   Exception : un mouvement d'investissement se modifie ici (montant, date, portefeuille), et la
+   modification est reportée dans son historique (voir investment-edit.js). */
 function transactionLinkKind(t) {
   if (!t) return null;
   if (t.debtId || t.debtInterestId) return 'debt';
@@ -98,6 +101,8 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
   const rateHintEl = backdrop.querySelector('#qa-rate-hint');
   const categorySelect = form.elements.categoryId;
   const lockedLink = editTransaction ? transactionLinkKind(editTransaction) : null;
+  // Mouvement d'investissement retrouvé (chargé à l'ouverture) : montant, date et portefeuille redeviennent libres.
+  let movement = null;
   const receiptInput = form.elements.receipt;
   const receiptTriggerBtn = backdrop.querySelector('#qa-receipt-trigger');
   const receiptPreviewWrap = backdrop.querySelector('#qa-receipt-preview');
@@ -559,8 +564,20 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
       splitToggleRow.hidden = true;
     }
     if (lockedLink) {
-      form.insertAdjacentHTML('afterbegin', `<p class="alert alert-warn mb-12">${escapeHtml(tr('Cette transaction est liée à {kind} : le montant, la date, le portefeuille et le type ne se modifient que depuis son écran d\'origine.', { kind: tr(LINK_KIND_LABELS[lockedLink]) }))}</p>`);
-      for (const el of [form.elements.amount, form.elements.date, walletSelect, targetWalletSelect]) if (el) el.disabled = true;
+      if (lockedLink === 'investment') movement = await movementOfTransaction(editTransaction);
+      const explanation = movement
+        ? tr("Cette transaction est liée à un investissement : le montant, la date et le portefeuille modifiés ici sont reportés dans son historique. Le type ne se change pas.")
+        : tr('Cette transaction est liée à {kind} : le montant, la date, le portefeuille et le type ne se modifient que depuis son écran d\'origine.', { kind: tr(LINK_KIND_LABELS[lockedLink]) });
+      form.insertAdjacentHTML('afterbegin', `<p class="alert alert-warn mb-12">${escapeHtml(explanation)}</p>`);
+      if (movement) {
+        // Seuls les portefeuilles dans la devise de l'investissement ont un sens.
+        for (const option of [...walletSelect.options]) {
+          const wallet = allWallets.find((w) => w.id === option.value);
+          if (wallet && wallet.currency !== movement.investment.currency) option.remove();
+        }
+      } else {
+        for (const el of [form.elements.amount, form.elements.date, walletSelect, targetWalletSelect]) if (el) el.disabled = true;
+      }
       segButtons.forEach((b) => { b.disabled = true; });
     }
     // Favori sans montant fixe touché depuis le tableau de bord : formulaire pré-rempli, montant à saisir.
@@ -585,7 +602,8 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
     e.preventDefault();
     const fd = new FormData(form);
     const type = currentType;
-    const walletId = lockedLink ? editTransaction.walletId : fd.get('walletId');
+    const frozen = !!lockedLink && !movement; // montant, date et portefeuille repris tels quels
+    const walletId = frozen ? editTransaction.walletId : fd.get('walletId');
     const targetWalletId = type === 'transfer' ? (lockedLink ? editTransaction.targetWalletId : fd.get('targetWalletId')) : null;
 
     if (!walletId) { showToast(tr('Créez au moins un portefeuille avant de saisir une transaction.')); return; }
@@ -645,8 +663,8 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
       walletId,
       targetWalletId,
       categoryId: type !== 'transfer' ? (fd.get('categoryId') || null) : null,
-      amount: lockedLink ? editTransaction.amount : safeNumber(parseFloat(fd.get('amount'))),
-      date: lockedLink ? editTransaction.date : fd.get('date'),
+      amount: frozen ? editTransaction.amount : safeNumber(parseFloat(fd.get('amount'))),
+      date: frozen ? editTransaction.date : fd.get('date'),
       note: (fd.get('note') || '').trim().slice(0, 140),
       tags: parseTags(fd.get('tags')),
       receiptOptimized,
@@ -683,14 +701,23 @@ export function openQuickAdd({ editTransaction = null, sharedReceiptBlob = null,
       if (!again) return;
     }
     const before = editTransaction ? { ...editTransaction } : null;
-    await dbPut(STORES.TRANSACTIONS, record);
-    await logAudit({ entityType: 'transaction', entityId: record.id, action: editTransaction ? 'update' : 'create', before, after: record });
+    if (movement) {
+      try {
+        await saveMovement(movement, { date: record.date, parts: [{ id: record.id, amount: record.amount, walletId }] }, { txRecord: record });
+      } catch (err) {
+        showToast(err.message);
+        return;
+      }
+    } else {
+      await dbPut(STORES.TRANSACTIONS, record);
+      await logAudit({ entityType: 'transaction', entityId: record.id, action: editTransaction ? 'update' : 'create', before, after: record });
+    }
     close();
     showToast(editTransaction ? tr('Transaction modifiée.') : tr('Transaction enregistrée.'));
-    notifyDataChanged('transactions');
+    notifyDataChanged(movement ? 'all' : 'transactions');
 
     // Pas d'alerte « plus élevée que d'habitude » pour une dépense exceptionnelle : c'est justement l'exception.
-    if (record.type === 'expense' && record.categoryId && !(record.exceptional ?? categoryIsExceptional(record.categoryId))) {
+    if (!lockedLink && record.type === 'expense' && record.categoryId && !(record.exceptional ?? categoryIsExceptional(record.categoryId))) {
       const warning = await checkUnusualExpense(record.categoryId, record.amount, record.walletId, record.id);
       if (warning) {
         const catName = (categorySelect.selectedOptions[0]?.textContent || '').replace(/^—\s*/, '').trim();

@@ -6,11 +6,12 @@
 
 import { STORES, dbGetAll, dbPut, dbDelete, dbAdd, dbWriteBatch, logAudit, getSetting, setSetting } from '../db.js';
 import { investmentValueAsOf, getExchangeRates, computeInvestmentValueHistory, isDailyWallet } from '../ledger.js';
-import { uuid, formatCurrency, formatDate, formatPercent, escapeHtml, todayISO, convertAmount, openModal, confirmDialog, showToast, currencySelectHtml, wireCurrencySelect, readCurrencyValue, safeNumber } from '../utils.js';
+import { uuid, onceSubmit, formatCurrency, formatDate, formatPercent, escapeHtml, todayISO, convertAmount, openModal, confirmDialog, showToast, currencySelectHtml, wireCurrencySelect, readCurrencyValue, safeNumber } from '../utils.js';
 import { notifyDataChanged } from '../state.js';
 import { renderNetWorthTrendChart } from '../charts.js';
 import { openProofExportModal, PRINT_ICON } from '../proof-export.js';
 import { createLinkedDebt, openPaymentModal } from './debts.js';
+import { loadEntryMovement, loadPurchaseMovement, saveMovement } from '../investment-edit.js';
 import { t } from '../i18n.js';
 import { icon as svgIcon } from '../icons.js';
 
@@ -47,6 +48,103 @@ function walletOptionsHtml(wallets, currency) {
   const matching = wallets.filter((w) => w.currency === currency);
   if (!matching.length) return `<option value="">${t('Aucun portefeuille en {currency}', { currency: escapeHtml(currency) })}</option>`;
   return matching.map((w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency)})</option>`).join('');
+}
+
+/* ---------- Modification d'un mouvement déjà enregistré (voir investment-edit.js) ----------
+   Un seul montant quand l'argent n'a qu'une provenance ; sinon une ligne par portefeuille,
+   réinvestissement, prêt et part hors portefeuille, et le total se calcule. */
+const isSimpleMovement = (m) => !m.loan && m.parts.length <= 1 && !(m.parts.length && m.unlinked > 0.005);
+
+function partWalletSelectHtml(part, index, wallets, currency) {
+  const offered = wallets.filter((w) => isDailyWallet(w) || w.id === part.walletId);
+  return `<select name="partWallet${index}" style="flex:2;">${walletOptionsHtml(offered, currency)}</select>`;
+}
+
+const amountInputHtml = (name, value, style = '') => `<input type="number" step="0.01" min="0" name="${name}" value="${value}" required data-movement-amount style="${style}">`;
+
+/** Lignes détaillées (mouvement à plusieurs provenances). */
+function movementDetailHtml(m, wallets, investments) {
+  const currency = m.investment.currency;
+  const nameOf = (id) => escapeHtml(investments.find((i) => i.id === id)?.name || '');
+  const row = (label, content) => `<div class="form-row"><label>${label}</label><div style="display:flex;gap:8px;align-items:center;">${content}</div></div>`;
+  return [
+    ...m.parts.map((p, i) => row(
+      p.kind === 'wallet' ? t('Portefeuille') : t('Réinvesti dans « {name} »', { name: nameOf(p.investmentId) }),
+      (p.kind === 'wallet' ? partWalletSelectHtml(p, i, wallets, currency) : '') + amountInputHtml(`partAmount${i}`, p.amount, 'flex:1;'),
+    )),
+    m.loan ? row(`${t('Montant financé par le prêt')} — ${escapeHtml(m.loan.debt.personName)}`, amountInputHtml('partLoan', m.loan.amount, 'flex:1;')) : '',
+    m.unlinked > 0.005 ? row(t('Hors portefeuille'), amountInputHtml('partUnlinked', m.unlinked, 'flex:1;')) : '',
+  ].join('');
+}
+
+/** Met chaque liste sur le portefeuille enregistré et affiche le total des lignes détaillées. */
+function wireMovementFields(form, m, onTotal) {
+  m.parts.forEach((p, i) => { if (p.kind === 'wallet' && form.elements[`partWallet${i}`]) form.elements[`partWallet${i}`].value = p.walletId; });
+  if (isSimpleMovement(m)) return;
+  const inputs = [...form.querySelectorAll('[data-movement-amount]')];
+  const update = () => onTotal(inputs.reduce((s, el) => s + safeNumber(parseFloat(el.value)), 0));
+  inputs.forEach((el) => el.addEventListener('input', update));
+  update();
+}
+
+/** Ce que le formulaire demande de changer, au format attendu par saveMovement. `total` : le champ montant unique. */
+function readMovementChanges(form, m, total) {
+  const field = (name) => form.elements[name];
+  const number = (name) => (field(name) ? safeNumber(parseFloat(field(name).value)) : undefined);
+  if (isSimpleMovement(m)) {
+    return { total, parts: m.parts.map((p) => ({ id: p.id, amount: total, walletId: field('partWallet0')?.value })) };
+  }
+  return {
+    parts: m.parts.map((p, i) => ({ id: p.id, amount: number(`partAmount${i}`), walletId: field(`partWallet${i}`)?.value })),
+    loanAmount: number('partLoan'),
+    unlinked: number('partUnlinked'),
+  };
+}
+
+async function openEntryEditModal(entryId) {
+  let movement = await loadEntryMovement(entryId);
+  if (!movement) return;
+  // Apport issu d'un dividende réinvesti : c'est une part de ce dividende, on le modifie là-bas.
+  const source = movement.entry.sourceEntryId ? await loadEntryMovement(movement.entry.sourceEntryId) : null;
+  if (source) movement = source;
+  const [wallets, investments] = await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.INVESTMENTS)]);
+  const { entry, investment } = movement;
+  const simple = isSimpleMovement(movement);
+  const [part] = movement.parts;
+
+  const modal = openModal(`
+    <form id="entry-edit-form">
+      ${source ? `<p class="alert alert-warn mb-12">${t("Cet apport vient d'un dividende réinvesti : voici le dividende d'origine.")}</p>` : ''}
+      ${simple
+        ? `<div class="form-row"><label>${t('Montant')}</label>${amountInputHtml('amount', entry.amount)}</div>
+           ${part?.kind === 'wallet' ? `<div class="form-row"><label>${t('Portefeuille')}</label>${partWalletSelectHtml(part, 0, wallets, investment.currency)}</div>` : ''}`
+        : `${movementDetailHtml(movement, wallets, investments)}<p class="fs-13 c-muted mb-12" data-movement-total></p>`}
+      <div class="form-row"><label>${t('Date')}</label><input type="date" name="date" value="${entry.date}" required></div>
+      <div class="form-row"><label>${t('Note (optionnel)')}</label><input type="text" name="note" maxlength="140" value="${escapeHtml(entry.note || '')}"></div>
+      <button type="submit" class="btn btn-primary btn-block">${t('Enregistrer')}</button>
+    </form>`, { title: `${t('Modifier')} — ${t(ENTRY_TYPE_LABELS[entry.type])} · ${investment.name}` });
+
+  const form = modal.el.querySelector('#entry-edit-form');
+  wireMovementFields(form, movement, (sum) => {
+    form.querySelector('[data-movement-total]').textContent = t('Total : {amount}', { amount: formatCurrency(sum, investment.currency) });
+  });
+  onceSubmit(form, async (e) => {
+    e.preventDefault();
+    const total = simple ? safeNumber(parseFloat(form.elements.amount.value)) : undefined;
+    try {
+      await saveMovement(movement, {
+        ...readMovementChanges(form, movement, total),
+        date: form.elements.date.value,
+        note: form.elements.note.value.trim().slice(0, 140),
+      });
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    modal.close();
+    showToast(t('Entrée modifiée.'));
+    notifyDataChanged('all');
+  });
 }
 
 /* ---------- Répartition d'un mouvement d'argent sur plusieurs portefeuilles ----------
@@ -400,8 +498,15 @@ function cancelledInvestmentRowHtml(inv) {
     </div>`;
 }
 
-function investmentFormHtml(inv, defaultCurrency) {
+function investmentFormHtml(inv, defaultCurrency, purchase = null, wallets = [], investments = []) {
   const isEdit = !!inv;
+  // Achat déjà débité d'un portefeuille et/ou financé par un prêt : le modifier ici les met à jour avec la fiche.
+  const simple = purchase && isSimpleMovement(purchase);
+  const purchaseFields = !purchase ? '' : `
+      ${simple
+        ? `<div class="form-row"><label>${t('Portefeuille')}</label>${partWalletSelectHtml(purchase.parts[0], 0, wallets, inv.currency)}</div>`
+        : movementDetailHtml(purchase, wallets, investments)}
+      <div class="form-row"><label>${t("Date d'achat")}</label><input type="date" name="purchaseDate" value="${purchase.date}" required></div>`;
   return `
     <form id="investment-form">
       <div class="form-row"><label>${t('Nom')}</label><input type="text" name="name" required maxlength="60" value="${escapeHtml(inv?.name || '')}" placeholder="${t('Ex: Appartement Cocody, Actions Total…')}"></div>
@@ -411,7 +516,8 @@ function investmentFormHtml(inv, defaultCurrency) {
         <select name="assetClass">${Object.entries(ASSET_CLASSES).map(([k, l]) => `<option value="${k}" ${inv?.assetClass === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>
       </div>
       <div class="form-row"><label>${t('Devise')}</label>${currencySelectHtml(inv?.currency || defaultCurrency)}</div>
-      <div class="form-row"><label>${t('Capital investi initial')}</label><input type="number" step="0.01" min="0" name="capitalInvested" required value="${inv?.capitalInvested ?? ''}"></div>
+      <div class="form-row"><label>${t('Capital investi initial')}</label><input type="number" step="0.01" min="0" name="capitalInvested" required value="${inv?.capitalInvested ?? ''}" ${purchase && !simple ? 'readonly' : ''}></div>
+      ${purchaseFields}
       ${!isEdit ? `
       <div class="form-row">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
@@ -449,7 +555,10 @@ function investmentFormHtml(inv, defaultCurrency) {
 
 export async function openInvestmentModal(inv = null) {
   const defaultCurrency = inv ? inv.currency : await getSetting('baseCurrency', 'EUR');
-  const modal = openModal(investmentFormHtml(inv, defaultCurrency), { title: inv ? t("Modifier l'investissement") : t('Nouvel investissement') });
+  const loaded = inv ? await loadPurchaseMovement(inv) : null;
+  const purchase = loaded && (loaded.parts.length || loaded.loan) ? loaded : null;
+  const [editWallets, investments] = purchase ? await Promise.all([dbGetAll(STORES.WALLETS), dbGetAll(STORES.INVESTMENTS)]) : [[], []];
+  const modal = openModal(investmentFormHtml(inv, defaultCurrency, purchase, editWallets, investments), { title: inv ? t("Modifier l'investissement") : t('Nouvel investissement') });
   wireCurrencySelect(modal.el);
 
   const form = modal.el.querySelector('#investment-form');
@@ -457,6 +566,7 @@ export async function openInvestmentModal(inv = null) {
   const walletRow = modal.el.querySelector('[data-field="movesMoneyWallet"]');
   const walletSelect = form.elements.walletId;
   let walletSplit = null;
+  if (purchase) wireMovementFields(form, purchase, (sum) => { form.elements.capitalInvested.value = Math.round(sum * 100) / 100; });
 
   if (movesCheckbox) {
     let allWallets = [];
@@ -551,15 +661,11 @@ export async function openInvestmentModal(inv = null) {
     const description = (fd.get('description') || '').trim();
     if (!description) { showToast(t('La description est obligatoire.')); return; }
 
-    // Le capital initial et la devise d'un investissement déjà débité d'un portefeuille (ou financé par
-    // un prêt) ne se modifient pas ici : la transaction d'achat resterait à l'ancien montant et le solde
-    // du portefeuille divergerait en silence. On corrige via l'historique (apport/retrait) à la place.
-    if (inv && (currency !== inv.currency || Math.abs(capitalInvested - (inv.capitalInvested || 0)) > 0.005)) {
-      const hasPurchase = (await dbGetAll(STORES.TRANSACTIONS)).some((x) => x.investmentId === inv.id && x.investmentMovementType === 'purchase');
-      if (hasPurchase || inv.loanDebtId) {
-        showToast(t("Le capital initial et la devise ne peuvent plus changer : l'achat a déjà été enregistré. Utilisez l'historique (apport, retrait, valorisation)."));
-        return;
-      }
+    // La devise d'un investissement déjà débité d'un portefeuille (ou financé par un prêt) ne change pas : le
+    // portefeuille et le prêt sont dans l'ancienne devise. Les montants, eux, se modifient (voir plus bas).
+    if (purchase && currency !== inv.currency) {
+      showToast(t("La devise ne peut plus changer : l'achat a déjà été enregistré."));
+      return;
     }
 
     const record = {
@@ -619,11 +725,21 @@ export async function openInvestmentModal(inv = null) {
       record.loanDebtId = inv.loanDebtId;
     }
 
-    await dbPut(STORES.INVESTMENTS, record);
-    await logAudit({ entityType: 'investment', entityId: record.id, action: inv ? 'update' : 'create', before, after: record });
+    if (purchase) {
+      // Fiche, transaction(s) d'achat et prêt écrits ensemble ; le capital suit la différence de chaque part.
+      try {
+        await saveMovement(purchase, { ...readMovementChanges(form, purchase, capitalInvested), date: form.elements.purchaseDate.value }, { investmentRecord: record });
+      } catch (err) {
+        showToast(err.message);
+        return;
+      }
+    } else {
+      await dbPut(STORES.INVESTMENTS, record);
+      await logAudit({ entityType: 'investment', entityId: record.id, action: inv ? 'update' : 'create', before, after: record });
+    }
     modal.close();
     showToast(inv ? t('Investissement mis à jour.') : t('Investissement créé.'));
-    notifyDataChanged(movesMoneyNow || financedByLoan ? 'all' : 'investments');
+    notifyDataChanged(movesMoneyNow || financedByLoan || purchase ? 'all' : 'investments');
   });
 }
 
@@ -696,7 +812,7 @@ async function openHistoryModal(inv) {
             <div class="tx-sub">${formatDate(e.date)}</div>
           </div>
           <div class="tx-amount">${formatCurrency(e.amount, inv.currency)}</div>
-          <div class="card-actions"><button type="button" class="icon-btn" data-action="delete-entry" aria-label="${t('Supprimer')}" title="${t('Supprimer')}">${DELETE_ICON}</button></div>
+          <div class="card-actions"><button type="button" class="icon-btn" data-action="edit-entry" aria-label="${t('Modifier')}" title="${t('Modifier')}">${EDIT_ICON}</button><button type="button" class="icon-btn" data-action="delete-entry" aria-label="${t('Supprimer')}" title="${t('Supprimer')}">${DELETE_ICON}</button></div>
         </div>`).join('') : `<div class="empty-state">${t('Aucun historique pour le moment.')}</div>`}
     </div>
   `, { title: t('Historique — {name}', { name: inv.name }) });
@@ -887,6 +1003,13 @@ async function openHistoryModal(inv) {
   });
 
   modal.el.querySelector('#entry-list').addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-action="edit-entry"]');
+    if (editBtn) {
+      const id = editBtn.closest('[data-entry-id]').dataset.entryId;
+      modal.close();
+      await openEntryEditModal(id);
+      return;
+    }
     const btn = e.target.closest('[data-action="delete-entry"]');
     if (!btn) return;
     const entryId = e.target.closest('[data-entry-id]').dataset.entryId;
