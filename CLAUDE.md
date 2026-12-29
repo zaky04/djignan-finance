@@ -5063,3 +5063,9 @@ Transactions (montant, date et portefeuille verrouillés).
 - **Appli Android** (`djignan-native`, hors dépôt) : `allowBackup="false"` (aussi imposé par
   `preparer-android.mjs`) et `@capacitor/cli` 8.7.2 (alertes `node-tar`). Effet à partir du prochain
   APK. Sous Android 12+, le transfert direct d'un téléphone à l'autre peut rester possible.
+
+### 29 décembre 2026 (suite) — APK et Windows 1.3.0 (v239, `versionCode` 4)
+
+Compilés depuis `a668680`. APK non signé : à signer avec `signer-apk.ps1` (version 1.3.0 par défaut).
+Version de test (debug) démarrée sur émulateur Android 16 sans erreur, jsPDF 4.2.1 génère un PDF.
+**Non vérifié** : installateurs Windows lancés, mise à jour par-dessus la 1.2.0 sur un vrai téléphone.
