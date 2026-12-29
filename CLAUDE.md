@@ -5052,3 +5052,14 @@ Transactions (montant, date et portefeuille verrouillés).
 - Un apport issu d'un dividende réinvesti se modifie par son dividende d'origine.
 - **Reste vrai** : modifier le montant d'un prêt depuis Dettes & créances ne change ni l'apport ni le
   capital de l'investissement.
+
+### 29 décembre 2026 — Correctifs de sécurité : jsPDF 4.2.1, sauvegarde Android (v239)
+
+- **jsPDF 2.5.2 → 4.2.1** (`vendor/jspdf.umd.min.js`, fichier `dist/` du paquet npm officiel) : des
+  alertes publiées visaient l'ancienne version. Aucun appel aux fonctions concernées n'avait été
+  trouvé, c'est une mise à niveau préventive. Vérifié dans Chrome sans fenêtre avec la CSP de l'appli :
+  bilan mensuel et annuel, reconnaissance de dette, fiche preuve (PDF et impression) produisent un PDF,
+  sans blocage CSP. **Non vérifié** : l'aspect visuel des PDF et les applis installées.
+- **Appli Android** (`djignan-native`, hors dépôt) : `allowBackup="false"` (aussi imposé par
+  `preparer-android.mjs`) et `@capacitor/cli` 8.7.2 (alertes `node-tar`). Effet à partir du prochain
+  APK. Sous Android 12+, le transfert direct d'un téléphone à l'autre peut rester possible.
