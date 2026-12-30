@@ -1078,7 +1078,7 @@ body[data-ui-mode="simple"] .sidebar-nav [data-view-target="tools"],
 body[data-ui-mode="simple"] .sidebar-nav [data-view-target="reports"],
 body[data-ui-mode="simple"] .sidebar-nav [data-view-target="shared"],
 body[data-ui-mode="simple"] .sidebar-nav [data-view-target="receipts"],
-body[data-ui-mode="simple"] .dash-advanced,
+body[data-ui-mode="simple"] .dash-advanced:not(.has-budgets),
 body[data-ui-mode="simple"] #dashboard-charts-grid,
 body[data-ui-mode="simple"] #dashboard-panels-grid { display: none !important; }
 

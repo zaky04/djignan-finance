@@ -485,6 +485,8 @@ export async function renderDashboard() {
   renderMonthTrend('summary-trend-netSavings', summary.netSavings, prevSummary.netSavings, currency);
   renderMonthTrend('summary-trend-cashFlow', summary.cashFlow, prevSummary.cashFlow, currency);
 
+  // Des budgets définis : la comparaison prévu / dépensé reste visible même en mode simple (voir styles.css).
+  document.getElementById('dash-budget-block')?.classList.toggle('has-budgets', monthlyBudget.totalBudget > 0);
   setAmount(document.getElementById('budget-month-value'), monthlyBudget.totalBudget, monthlyBudget.currency);
   const budgetTrendEl = document.getElementById('budget-month-trend');
   if (monthlyBudget.totalBudget > 0) {

@@ -3079,6 +3079,33 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Report des budgets sur le nouveau mois ----------
+{
+  const { carryOverBudgets } = await import('../js/modules/budgets.js');
+  const { dbDelete } = await import('../js/db.js');
+  await wipeAllData();
+  await setSetting('budgetsCarriedMonth', null);
+  for (const id of ['cat-a', 'cat-b']) await dbAdd(STORES.CATEGORIES, { id, name: id, type: 'expense', parentId: null });
+  await dbAdd(STORES.BUDGETS, { id: 'sept', categoryId: 'cat-a', month: '2026-09', limit: 10 });
+  await dbAdd(STORES.BUDGETS, { id: 'oct-a', categoryId: 'cat-a', month: '2026-10', limit: 100 });
+  await dbAdd(STORES.BUDGETS, { id: 'oct-b', categoryId: 'cat-b', month: '2026-10', limit: 50 });
+  await dbAdd(STORES.BUDGETS, { id: 'oct-x', categoryId: 'supprimée', month: '2026-10', limit: 70 });
+  await dbAdd(STORES.BUDGETS, { id: 'an', categoryId: 'cat-a', month: '2026', period: 'annual', limit: 999 });
+  const of = async (month) => (await dbGetAll(STORES.BUDGETS)).filter((b) => b.month === month).map((b) => `${b.categoryId}:${b.limit}`).sort();
+
+  const first = await carryOverBudgets('2026-12');
+  eq('report : le dernier mois budgété (ni annuel, ni catégorie supprimée)', [first.count, first.sourceMonth, await of('2026-12')], [2, '2026-10', ['cat-a:100', 'cat-b:50']]);
+  eq('report : un second passage ne recopie rien', [(await carryOverBudgets('2026-12')).count, (await of('2026-12')).length], [0, 2]);
+  for (const id of first.ids) await dbDelete(STORES.BUDGETS, id);
+  eq('report : des budgets effacés ne reviennent pas le même mois', [(await carryOverBudgets('2026-12')).count, await of('2026-12')], [0, []]);
+  eq('report : ni le mois suivant', [(await carryOverBudgets('2027-01')).count, await of('2027-01')], [0, []]);
+  await dbAdd(STORES.BUDGETS, { id: 'jan', categoryId: 'cat-b', month: '2027-01', limit: 80 });
+  eq('report : un mois déjà budgété reste tel quel', [(await carryOverBudgets('2027-01')).count, await of('2027-01')], [0, ['cat-b:80']]);
+  eq('report : le mois d\'après reprend ces nouveaux budgets', [(await carryOverBudgets('2027-02')).count, await of('2027-02')], [1, ['cat-b:80']]);
+  await setSetting('budgetsCarriedMonth', null);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

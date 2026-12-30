@@ -5069,3 +5069,14 @@ Transactions (montant, date et portefeuille verrouillés).
 Compilés depuis `a668680`. APK non signé : à signer avec `signer-apk.ps1` (version 1.3.0 par défaut).
 Version de test (debug) démarrée sur émulateur Android 16 sans erreur, jsPDF 4.2.1 génère un PDF.
 **Non vérifié** : installateurs Windows lancés, mise à jour par-dessus la 1.2.0 sur un vrai téléphone.
+
+### 30 décembre 2026 — La comparaison budget prévu / dépensé disparaissait (v240)
+
+Signalé par l'auteur : « je n'ai plus la comparaison du budget prévu et de l'argent dépensé le mois ». Deux causes possibles dans le
+code (les données du téléphone ne sont pas visibles d'ici, la bonne n'est pas confirmée), les deux corrigées :
+1. **Les budgets ne passaient pas d'un mois à l'autre** : sans reprise à la main, le 1er du mois il n'y avait plus rien à comparer.
+   → `carryOverBudgets` (`budgets.js`), au déverrouillage et au changement de jour (propriétaire seulement) : le mois sans budget
+   reprend ceux du dernier mois budgété, avec un message « Annuler ». Une fois par mois (`budgetsCarriedMonth`) : des budgets effacés
+   ne reviennent pas. Budgets annuels et catégories supprimées écartés. Identifiants `report-AAAA-MM-catégorie` (pas de doublon à la fusion).
+2. **Le mode simple masquait le bloc « Budget mensuel alloué »** même avec des budgets définis → il reste visible s'il y en a
+   (classe `has-budgets`). L'accueil « Très facile » ne l'affiche toujours pas, volontairement.
