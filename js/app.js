@@ -52,6 +52,7 @@ import { initSearchModule } from './modules/search.js';
 import { openSmsImportModal } from './modules/sms-import.js';
 import { getUiMode, setUiMode, applyUiMode, SIMPLE_MORE_VIEWS } from './ui-mode.js';
 import { syncNativeReminders } from './native-reminders.js';
+import { renderMonthBudget, resetMonthBudgetPeriod } from './modules/month-budget.js';
 import { initEasyHome, applyEasyHome, renderEasyHome, setEasyHome, openAddEntry } from './easy-home.js';
 import { openEasyDebts } from './easy-debts.js';
 import { maybeRunMonthlyBackupCheck } from './backup-verify.js';
@@ -64,6 +65,7 @@ const VIEW_RENDERERS = {
   dashboard: async () => { try { await renderDashboard(); } finally { await renderEasyHome(); } },
   wallets: renderWallets,
   transactions: renderTransactions,
+  monthBudget: renderMonthBudget,
   budgets: renderBudgets,
   savings: renderSavings,
   investments: renderInvestments,
@@ -78,17 +80,17 @@ const VIEW_RENDERERS = {
 };
 
 const VIEW_ICONS = {
-  wallets: 'wallet', savings: 'jar', investments: 'chart', debts: 'ledger', tools: 'wrench', reports: 'report',
+  monthBudget: 'report', wallets: 'wallet', savings: 'jar', investments: 'chart', debts: 'ledger', tools: 'wrench', reports: 'report',
   shared: 'people', keptAccounts: 'key', tontines: 'circle', receipts: 'receipt', settings: 'sliders',
 };
 
 const VIEW_TITLES = {
-  dashboard: 'Tableau de bord', wallets: 'Portefeuilles', transactions: 'Transactions', budgets: 'Budgets',
+  dashboard: 'Tableau de bord', wallets: 'Portefeuilles', transactions: 'Transactions', monthBudget: 'Mon budget du mois', budgets: 'Budgets',
   savings: 'Épargne', investments: 'Investissements', debts: 'Dettes & créances', tools: 'Outils',
   reports: 'Rapports', shared: 'Partage de dépenses', keptAccounts: 'Comptes gardés', tontines: 'Tontines', receipts: 'Mes reçus', settings: 'Paramètres',
 };
 
-const MORE_VIEWS = ['wallets', 'savings', 'investments', 'debts', 'receipts', 'tools', 'reports', 'shared', 'keptAccounts', 'tontines', 'settings'];
+const MORE_VIEWS = ['monthBudget', 'wallets', 'savings', 'investments', 'debts', 'receipts', 'tools', 'reports', 'shared', 'keptAccounts', 'tontines', 'settings'];
 
 let lockScreenApi = null;
 let lastActivityAt = Date.now();
@@ -126,6 +128,7 @@ async function handleDayRollover() {
     lastSeenMonthKey = currentMonthKey();
     resetTransactionsMonth();
     resetBudgetsPeriod();
+    resetMonthBudgetPeriod();
     resetReportsPeriod();
   }
   const appEl = document.getElementById('app');

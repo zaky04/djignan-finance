@@ -3106,6 +3106,54 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Mon budget du mois ----------
+{
+  const { computeMonthBudgetReport } = await import('../js/ledger.js');
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'w-mb', name: 'Caisse', type: 'cash', currency: 'EUR', initialBalance: 5000 });
+  for (const c of [{ id: 'food' }, { id: 'transport' }, { id: 'fun' }, { id: 'other' }, { id: 'trip', exceptional: true }]) {
+    await dbAdd(STORES.CATEGORIES, { name: c.id, type: 'expense', parentId: null, ...c });
+  }
+  const spend = (id, categoryId, amount, date, extra = {}) => dbAdd(STORES.TRANSACTIONS, { id, type: 'expense', walletId: 'w-mb', categoryId, amount, date, ...extra });
+  for (const [id, categoryId, limit] of [['b1', 'food', 100], ['b2', 'transport', 100], ['b3', 'fun', 50]]) {
+    await dbAdd(STORES.BUDGETS, { id, categoryId, month: '2026-10', limit });
+  }
+  await dbAdd(STORES.BUDGETS, { id: 'b-an', categoryId: 'other', month: '2026', period: 'annual', limit: 999 });
+  await dbAdd(STORES.TRANSACTIONS, { id: 'sal', type: 'income', walletId: 'w-mb', amount: 1000, date: '2026-10-01' });
+  await spend('m1', 'food', 120, '2026-10-03');
+  await spend('m2', 'transport', 85, '2026-10-05');
+  await spend('m3', 'other', 45, '2026-10-06');
+  await spend('m4', 'trip', 500, '2026-10-07');
+  await spend('m5', 'food', 300, '2026-10-08', { debtId: 'dette' });
+
+  const r = await computeMonthBudgetReport('2026-10', '2026-10-16');
+  eq('mon budget : totaux prévu, dépensé, hors budget (dette et exceptionnel exclus)',
+    [r.totals.planned, r.totals.spentBudgeted, r.totals.spentOutside, r.totals.spentTotal, r.totals.remaining, r.exceptional], [250, 205, 45, 250, 45, 500]);
+  eq('mon budget : catégories, la plus consommée d\'abord', r.rows.map((x) => [x.categoryId, x.over, x.near]), [['food', true, false], ['transport', false, true], ['fun', false, false]]);
+  eq('mon budget : jours restants (aujourd\'hui compris) et montant par jour', [r.daysLeft, r.rows[1].daily, r.rows[0].daily], [16, 15 / 16, 0]);
+  eq('mon budget : plus grosses dépenses', r.top.map((x) => [x.categoryId, x.amount, x.budgeted]), [['food', 120, true], ['transport', 85, true], ['other', 45, false]]);
+  eq('mon budget : score de discipline et ses trois parts', [r.score.value, r.score.respected, r.score.overrun, r.score.covered, r.score.provisional], [74, 40, 18, 16, true]);
+  eq('mon budget : conseils d\'après les chiffres', r.advice.map((a) => a.type), ['over', 'near', 'pace', 'unbudgeted']);
+
+  const past = await computeMonthBudgetReport('2026-10', '2026-11-02');
+  eq('mon budget : mois écoulé, score définitif sans conseil par jour', [past.phase, past.score.provisional, past.rows[1].daily, past.advice.map((a) => a.type)], ['past', false, 0, ['over', 'unbudgeted']]);
+  const future = await computeMonthBudgetReport('2026-11', '2026-10-16');
+  eq('mon budget : mois à venir, ni score ni conseil', [future.phase, future.score, future.advice], ['future', null, []]);
+  const none = await computeMonthBudgetReport('2026-09', '2026-10-16');
+  eq('mon budget : sans budget, pas de score mais une invitation à en fixer', [none.score, none.rows.length, none.advice.map((a) => a.type)], [null, 0, ['noBudget']]);
+
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'w-mb', name: 'Caisse', type: 'cash', currency: 'EUR', initialBalance: 5000 });
+  await dbAdd(STORES.CATEGORIES, { id: 'env', name: 'env', type: 'expense', parentId: null, envelopeMode: true });
+  await dbAdd(STORES.BUDGETS, { id: 'e9', categoryId: 'env', month: '2026-09', limit: 100 });
+  await dbAdd(STORES.BUDGETS, { id: 'e10', categoryId: 'env', month: '2026-10', limit: 50 });
+  await spend('e1', 'env', 40, '2026-09-10');
+  await spend('e2', 'env', 70, '2026-10-10');
+  const env = await computeMonthBudgetReport('2026-10', '2026-11-02');
+  eq('mon budget : le report d\'enveloppe compte dans le prévu, comme dans Budgets', [env.rows[0].budget, env.rows[0].carryover, env.rows[0].over, env.score.value, env.advice.map((a) => a.type)], [110, 60, false, 100, ['onTrack']]);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

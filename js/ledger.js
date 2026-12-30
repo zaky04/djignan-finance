@@ -645,6 +645,111 @@ export async function computeMonthlyBudgetSummary(monthKey = currentMonthKey()) 
   return { totalBudget, totalSpent, remaining: totalBudget - totalSpent, currency: baseCurrency };
 }
 
+/* ---------- « Mon budget du mois » : prévu / dépensé, score de discipline, conseils ---------- */
+
+/** Points du score de discipline (total 100) : budgets non dépassés, montant des dépassements, dépenses faites dans des
+    catégories prévues. Volontairement distinct du score de santé financière, qui mêle aussi épargne et dettes. */
+export const DISCIPLINE_POINTS = { respected: 60, overrun: 20, covered: 20 };
+const CENT_TOLERANCE = 0.005;
+
+/** Tout ce que l'écran « Mon budget du mois » affiche. Mêmes exclusions que les autres agrégats (dettes, investissements,
+    dépenses exceptionnelles). Le plafond d'une catégorie en mode enveloppe inclut le report, comme dans Budgets.
+    `advice` ne contient que des données : les phrases sont écrites (et traduites) par le module d'affichage. */
+export async function computeMonthBudgetReport(monthKey = currentMonthKey(), today = localISODate()) {
+  const [summary, actuals, { categories, budgets, baseCurrency }] = await Promise.all([
+    computeMonthSummary(monthKey), computeCategoryActuals(monthKey, 'expense'), ctx(),
+  ]);
+  const catById = Object.fromEntries(categories.map((c) => [c.id, c]));
+  const exceptionalIds = exceptionalCategoryIds(categories);
+  const actualById = new Map(actuals.map((a) => [a.categoryId, a.actual]));
+
+  const currentKey = today.slice(0, 7);
+  const phase = monthKey < currentKey ? 'past' : monthKey > currentKey ? 'future' : 'current';
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const day = phase === 'past' ? daysInMonth : phase === 'future' ? 0 : Number(today.slice(8, 10));
+  const daysLeft = phase === 'current' ? daysInMonth - day + 1 : 0; // aujourd'hui inclus
+
+  const planned = budgets.filter((b) => b.month === monthKey && !b.period && b.limit > 0 && catById[b.categoryId] && !exceptionalIds.has(b.categoryId));
+  const rows = await Promise.all(planned.map(async (b) => {
+    const cat = catById[b.categoryId];
+    const carryover = cat.envelopeMode ? await computeEnvelopeCarryover(cat.id, monthKey) : 0;
+    const budget = Math.max(0, b.limit + carryover);
+    const actual = actualById.get(cat.id) || 0;
+    const remaining = budget - actual;
+    const over = remaining < -CENT_TOLERANCE;
+    const pct = budget > 0 ? (actual / budget) * 100 : (actual > CENT_TOLERANCE ? 100 : 0);
+    return {
+      categoryId: cat.id, label: cat.name, budget, carryover, actual, remaining, over, pct,
+      near: !over && pct >= 80,
+      daily: daysLeft > 0 && remaining > CENT_TOLERANCE ? remaining / daysLeft : 0,
+    };
+  }));
+  rows.sort((a, b) => b.pct - a.pct || b.actual - a.actual);
+
+  const budgetedIds = new Set(rows.map((r) => r.categoryId));
+  const spending = [...actualById.entries()]
+    .filter(([, amount]) => amount > CENT_TOLERANCE)
+    .map(([categoryId, amount]) => ({ categoryId, label: catById[categoryId]?.name || tr('Sans catégorie'), amount, budgeted: budgetedIds.has(categoryId) }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
+  const spentTotal = sum(spending, 'amount');
+  const spentBudgeted = sum(rows, 'actual');
+  const totals = {
+    planned: sum(rows, 'budget'),
+    spentBudgeted,
+    spentOutside: Math.max(0, spentTotal - spentBudgeted),
+    spentTotal,
+    remaining: sum(rows, 'budget') - spentBudgeted,
+  };
+  const top = spending.slice(0, 5).map((s) => ({ ...s, share: (s.amount / spentTotal) * 100 }));
+
+  let score = null;
+  if (rows.length && phase !== 'future') {
+    const overrun = rows.reduce((total, r) => total + Math.max(0, -r.remaining), 0);
+    const parts = {
+      respected: Math.round(DISCIPLINE_POINTS.respected * (rows.filter((r) => !r.over).length / rows.length)),
+      overrun: Math.round(DISCIPLINE_POINTS.overrun * (totals.planned > 0 ? Math.max(0, 1 - overrun / totals.planned) : (overrun > 0 ? 0 : 1))),
+      covered: Math.round(DISCIPLINE_POINTS.covered * (spentTotal > 0 ? Math.min(1, spentBudgeted / spentTotal) : 1)),
+    };
+    score = {
+      value: parts.respected + parts.overrun + parts.covered,
+      ...parts,
+      respectedCount: rows.filter((r) => !r.over).length,
+      count: rows.length,
+      provisional: phase === 'current',
+    };
+  }
+
+  const advice = [];
+  if (phase !== 'future') {
+    const unbudgeted = spending.filter((s) => !s.budgeted);
+    if (!rows.length) {
+      advice.push({ type: 'noBudget', names: spending.slice(0, 3).map((s) => s.label) });
+    } else {
+      const over = rows.filter((r) => r.over).sort((a, b) => a.remaining - b.remaining);
+      for (const r of over.slice(0, 3)) advice.push({ type: 'over', name: r.label, amount: -r.remaining });
+      if (phase === 'current') {
+        for (const r of rows.filter((x) => x.near && x.daily > 0).slice(0, 2)) advice.push({ type: 'near', name: r.label, amount: r.remaining, daily: r.daily, days: daysLeft });
+        const usedPct = totals.planned > 0 ? (spentBudgeted / totals.planned) * 100 : 0;
+        const timePct = (day / daysInMonth) * 100;
+        if (day < daysInMonth && usedPct <= 100 && usedPct - timePct > 15) advice.push({ type: 'pace', used: usedPct, time: timePct });
+      }
+      if (unbudgeted.length) advice.push({ type: 'unbudgeted', name: unbudgeted[0].label, amount: unbudgeted[0].amount });
+      if (summary.income > 0 && totals.planned > summary.income + CENT_TOLERANCE) advice.push({ type: 'overIncome', amount: totals.planned - summary.income });
+      if (!over.length) {
+        advice.push({ type: 'onTrack', daily: daysLeft > 0 ? Math.max(0, totals.remaining) / daysLeft : 0, past: phase === 'past' });
+      }
+    }
+  }
+
+  return {
+    monthKey, phase, day, daysInMonth, daysLeft, currency: baseCurrency,
+    rows, totals, top, score, advice, exceptional: summary.exceptionalExpenses || 0,
+  };
+}
+
 /* ---------- Suggestions de budget (d'après les habitudes de dépense) ---------- */
 const BUDGET_SUGGESTION_MONTHS = 6;
 const BUDGET_SUGGESTION_HALF_LIFE = 2; // mois : une dépense plus ancienne de 2 mois pèse moitié moins

@@ -1082,6 +1082,18 @@ body[data-ui-mode="simple"] .dash-advanced:not(.has-budgets),
 body[data-ui-mode="simple"] #dashboard-charts-grid,
 body[data-ui-mode="simple"] #dashboard-panels-grid { display: none !important; }
 
+/* « Mon budget du mois » (modules/month-budget.js) */
+.month-budget-nav { display: flex; align-items: center; gap: 8px; }
+.month-budget-nav strong { min-width: 140px; }
+.month-budget-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.month-budget-row:last-child { border-bottom: none; }
+.month-budget-line { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.month-budget-score { display: flex; align-items: center; gap: 18px; }
+.month-budget-score-value { width: 76px; height: 76px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 24px; font-weight: 700; color: var(--on-accent); }
+.month-budget-advice { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+#view-monthBudget .amount.pos { color: var(--pos); }
+#view-monthBudget .amount.neg { color: var(--neg); }
+
 /* ==========================================================================
    Tableau de bord : une carte de tête + des lignes de cahier (libellé ...... montant). Remplace les
    quatre cartes de tête et les quatre cartes de synthèse, toutes de même poids.

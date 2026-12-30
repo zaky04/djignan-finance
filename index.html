@@ -168,6 +168,10 @@
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4Z"/><path d="M9 8h6M9 11.5h6M9 15h3"/></svg>
         <span data-i18n="Mes reçus">Mes reçus</span>
       </button>
+      <button class="nav-item" data-view-target="monthBudget">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20V3.5Z"/><path d="M14 3.5V8h4"/><path d="M9 17v-3M12 17v-5M15 17v-2"/></svg>
+        <span data-i18n="Mon budget du mois">Mon budget du mois</span>
+      </button>
       <button class="nav-item" data-view-target="budgets">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12h8.5"/></svg>
         <span data-i18n="Budgets">Budgets</span>
@@ -314,6 +318,7 @@
             </div>
             <div class="ledger-sub" id="summary-trend-expenses">—</div>
             <div class="ledger-sub" id="summary-exceptional" hidden></div>
+            <button type="button" class="link-btn" data-view-target="monthBudget" data-i18n="Mon budget du mois : est-ce que je déborde ?">Mon budget du mois : est-ce que je déborde ?</button>
             <div class="dash-advanced">
               <div class="ledger-row">
                 <span class="ledger-label" data-i18n="Épargne nette">Épargne nette</span><span class="ledger-dots"></span>
@@ -496,6 +501,12 @@
 
       <section id="view-tools" class="view" data-view="tools" hidden>
         <div id="tools-content" class="grid-cards"></div>
+      </section>
+
+      <!-- MON BUDGET DU MOIS -->
+      <section id="view-monthBudget" class="view" data-view="monthBudget" hidden>
+        <div id="month-budget-content"></div>
+        <button type="button" class="btn btn-primary" data-view-target="budgets" data-i18n="Définir ou modifier mes budgets">Définir ou modifier mes budgets</button>
       </section>
 
       <!-- REPORTS -->

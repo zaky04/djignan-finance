@@ -5080,3 +5080,21 @@ code (les données du téléphone ne sont pas visibles d'ici, la bonne n'est pas
    ne reviennent pas. Budgets annuels et catégories supprimées écartés. Identifiants `report-AAAA-MM-catégorie` (pas de doublon à la fusion).
 2. **Le mode simple masquait le bloc « Budget mensuel alloué »** même avec des budgets définis → il reste visible s'il y en a
    (classe `has-budgets`). L'accueil « Très facile » ne l'affiche toujours pas, volontairement.
+
+### 30 décembre 2026 (suite) — Écran « Mon budget du mois » (v241)
+
+Demande : retrouver au même endroit, chaque mois, le prévu et le dépensé (par catégorie et au total), les catégories
+les plus dépensières, un score de discipline et des conseils. Ces éléments étaient dispersés (Budgets, tableau de bord,
+Rapports) et en grande partie masqués en mode simple.
+
+- Nouvel écran `js/modules/month-budget.js` (vue `monthBudget`), dans le menu latéral, le menu « Plus » (simple et
+  complet) et par un lien sur le tableau de bord. Calculs dans `computeMonthBudgetReport` (`ledger.js`).
+- **Score de discipline**, distinct du score de santé financière : 60 pts budgets non dépassés, 20 pts montant des
+  dépassements, 20 pts dépenses faites dans une catégorie prévue. Pas de score sans budget ni pour un mois à venir ;
+  « Provisoire » tant que le mois n'est pas fini.
+- Conseils tirés des chiffres (dépassement, proche de la limite avec montant par jour, rythme, dépense sans budget,
+  budgets supérieurs aux revenus). Aucun appel réseau ni IA.
+- « Reste » ne porte que sur les catégories prévues : un message rouge signale quand le total réellement dépensé
+  dépasse le total prévu.
+- Vérifié : tests (10 ajoutés) et essai en mode simple, ordinateur et format mobile, avec des données fictives.
+  Non vérifié sur un téléphone réel.

@@ -14,7 +14,7 @@ import { t } from './i18n.js';
 import { icon } from './icons.js';
 
 /** Écrans proposés dans le menu « Plus » en mode simple (le reste est masqué). */
-export const SIMPLE_MORE_VIEWS = ['wallets', 'debts', 'settings'];
+export const SIMPLE_MORE_VIEWS = ['monthBudget', 'wallets', 'debts', 'settings'];
 
 export async function getUiMode() {
   return (await getSetting('uiMode', 'full')) === 'simple' ? 'simple' : 'full';
