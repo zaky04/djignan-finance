@@ -6,7 +6,7 @@
    ========================================================================== */
 
 import './app-mode.js'; // en tout premier : pose .is-app avant le moindre rendu (voir app-mode.js)
-import { STORES, dbAdd, dbPut, dbDelete, dbGetAll, getSetting, setSetting, DEFAULT_CATEGORIES, setAccessRole, maintainAuditLog } from './db.js';
+import { removeDuplicateBudgets, STORES, dbAdd, dbPut, dbDelete, dbGetAll, getSetting, setSetting, DEFAULT_CATEGORIES, setAccessRole, maintainAuditLog } from './db.js';
 import { initLockScreen, isBiometricAvailable, registerBiometric, isPinConfigured, consumeUnlockReport } from './auth.js';
 import { bus, EVENTS, appState, notifyDataChanged } from './state.js';
 import { createBackController } from './back-navigation.js';
@@ -932,6 +932,7 @@ async function onUnlocked({ role = 'owner' } = {}) {
   // refusées ni être attribuées à l'aidant. `finally` : même si elles échouent, la session reprend SON rôle (jamais de droits en trop).
   setAccessRole('owner');
   try {
+    await removeDuplicateBudgets().catch((err) => console.warn('[Budgets en double]', err));
     await generateDueRecurring();
     await carryOverBudgetsAndNotify().catch((err) => console.warn('[Report des budgets]', err));
   } finally { setAccessRole(role); }

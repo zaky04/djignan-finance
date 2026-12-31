@@ -3194,6 +3194,56 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Usage à long terme : report partiel, doublons, fusion de sauvegardes ----------
+{
+  const { carryOverBudgets, generateDueRecurring } = await import('../js/modules/budgets.js');
+  const { removeDuplicateBudgets, importAllData, dbPut } = await import('../js/db.js');
+  await wipeAllData();
+  for (const id of ['food', 'party', 'bus']) await dbAdd(STORES.CATEGORIES, { id, name: id, type: 'expense', parentId: null });
+  await setSetting('budgetsCarriedMonth', '2026-12');
+  await setSetting('eventProvisions', [{ id: 'p1', categoryId: 'party', startMonthKey: '2026-10', eventMonthKey: '2027-01', targetAmount: 40 }]);
+  for (const [id, categoryId, month, limit] of [['a', 'food', '2026-12', 100], ['b', 'bus', '2026-12', 30], ['c', 'party', '2026-12', 10], ['d', 'party', '2027-01', 10]]) {
+    await dbAdd(STORES.BUDGETS, { id, categoryId, month, limit });
+  }
+  const of = async (month) => (await dbGetAll(STORES.BUDGETS)).filter((b) => b.month === month).map((b) => b.categoryId + ':' + b.limit).sort();
+  await carryOverBudgets('2027-01');
+  eq('report : le budget d\'une provision ne bloque pas les autres au 1er janvier', await of('2027-01'), ['bus:30', 'food:100', 'party:10']);
+  await carryOverBudgets('2027-02');
+  eq('report : après l\'événement, la mensualité de la provision ne continue pas', await of('2027-02'), ['bus:30', 'food:100']);
+
+  await dbAdd(STORES.BUDGETS, { id: 'manual', categoryId: 'food', month: '2027-02', limit: 120 });
+  eq('doublons : un seul budget par catégorie et par mois, la saisie à la main gardée', [await removeDuplicateBudgets(), await of('2027-02')], [1, ['bus:30', 'food:120']]);
+
+  await setSetting('quickTemplates', [{ id: 'q1' }]);
+  await setSetting('budgetsCarriedMonth', '2027-02');
+  await importAllData({ stores: { [STORES.SETTINGS]: [
+    { key: 'eventProvisions', value: [{ id: 'p2', categoryId: 'bus', eventMonthKey: '2027-06', targetAmount: 5 }] },
+    { key: 'quickTemplates', value: [{ id: 'q2' }] },
+    { key: 'budgetsCarriedMonth', value: '2026-11' },
+  ], [STORES.BUDGETS]: [{ id: 'other', categoryId: 'bus', month: '2027-02', limit: 35 }] } }, { merge: true });
+  eq('fusion : provisions et favoris réunis, mois reporté conservé, pas de budget en double', [
+    (await getSetting('eventProvisions')).map((p) => p.id), (await getSetting('quickTemplates')).map((q) => q.id),
+    await getSetting('budgetsCarriedMonth'), (await of('2027-02')).length,
+  ], [['p1', 'p2'], ['q1', 'q2'], '2027-02', 2]);
+
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'w-r', name: 'Caisse', type: 'cash', currency: 'EUR', initialBalance: 0 });
+  const past = '2026-11-05';
+  const rec = { id: 'loyer', type: 'expense', name: 'Loyer', amount: 50, walletId: 'w-r', frequency: 'yearly', nextDate: past, anchorDay: 5, active: true };
+  await dbAdd(STORES.RECURRING, rec);
+  await generateDueRecurring();
+  const [first] = await dbGetAll(STORES.TRANSACTIONS);
+  // L'utilisateur corrige le montant, puis une ancienne sauvegarde ramène l'échéance en arrière.
+  await dbPut(STORES.TRANSACTIONS, { ...first, amount: 55 });
+  await dbPut(STORES.RECURRING, rec);
+  await generateDueRecurring();
+  eq('récurrence : identifiant fixe par échéance, rien en double ni écrasé', [first.id, (await dbGetAll(STORES.TRANSACTIONS)).map((t) => t.amount)], ['rec-loyer-2026-11-05', [55]]);
+  await setSetting('budgetsCarriedMonth', null);
+  await setSetting('eventProvisions', []);
+  await setSetting('quickTemplates', []);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

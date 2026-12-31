@@ -9,7 +9,7 @@
 import { STORES, dbGetAll, dbPut, dbAdd, dbDelete, dbWriteBatch, logAudit, getSetting, setSetting } from '../db.js';
 import { computeCategoryActuals, computeEndOfMonthForecast, computeEnvelopeCarryover, computeAnnualCategoryActuals, computeBudgetSuggestions, isDailyWallet, exceptionalCategoryIds, sumWithDescendants, budgetedAncestorId } from '../ledger.js';
 import { ensureInvestmentCategoryId, wireWalletSplit } from './investments.js';
-import { renderProvisionsTab } from './provisions.js';
+import { renderProvisionsTab, loadProvisions } from './provisions.js';
 import {
   uuid, formatCurrency, formatDate, formatMonthLabel, formatPercent, escapeHtml, todayISO, localISODate,
   currentMonthKey, monthKeyOffset, percentage, budgetProgressClass, openModal, confirmDialog, showToast, safeNumber,
@@ -45,28 +45,33 @@ export function resetBudgetsPeriod() { monthKey = currentMonthKey(); annualYear 
    disparaissait (tableau de bord, alertes, « Budget vs réel ») jusqu'à une reprise à la main.
    ========================================================================== */
 
-/** Recopie sur `targetMonth` (s'il n'a aucun budget) les budgets du dernier mois qui en avait. Une seule fois par
-    mois (réglage `budgetsCarriedMonth`) : des budgets effacés volontairement ne reviennent pas, ni ce mois-ci ni
-    les suivants. Identifiants fixes par mois et catégorie : deux appareils qui reportent ne doublent pas le total
+/** Recopie sur `targetMonth`, pour les catégories qui n'y ont pas encore de budget, ceux du dernier mois qui en avait.
+    Une seule fois par mois (réglage `budgetsCarriedMonth`) : des budgets effacés volontairement ne reviennent pas, ni ce
+    mois-ci ni les suivants. Les budgets écrits d'avance par une provision ne comptent pas : ils ne doivent ni empêcher
+    le report des autres, ni se prolonger après l'événement. Identifiants fixes par mois et catégorie : deux appareils qui reportent ne doublent pas le total
     à la fusion de leurs sauvegardes. Renvoie { count, sourceMonth, ids }. */
 export async function carryOverBudgets(targetMonth = currentMonthKey()) {
   const nothing = { count: 0, sourceMonth: null, ids: [] };
-  const [budgets, categories, handled] = await Promise.all([
-    dbGetAll(STORES.BUDGETS), dbGetAll(STORES.CATEGORIES), getSetting('budgetsCarriedMonth', null),
+  const [budgets, categories, handled, provisions] = await Promise.all([
+    dbGetAll(STORES.BUDGETS), dbGetAll(STORES.CATEGORIES), getSetting('budgetsCarriedMonth', null), loadProvisions(),
   ]);
+  if (handled === targetMonth) return nothing;
   // Les budgets annuels portent l'année dans `month` : à écarter, ils ne se reportent pas.
   const monthly = budgets.filter((b) => b.period !== 'annual' && b.limit > 0);
-  if (monthly.some((b) => b.month === targetMonth)) {
-    if (handled !== targetMonth) await setSetting('budgetsCarriedMonth', targetMonth);
+  const fromProvision = (b) => provisions.some((p) => p.categoryId === b.categoryId && b.month >= (p.startMonthKey || '') && b.month <= p.eventMonthKey);
+  const own = monthly.filter((b) => !fromProvision(b));
+  const present = new Set(monthly.filter((b) => b.month === targetMonth).map((b) => b.categoryId));
+  const alreadyFilled = own.some((b) => b.month === targetMonth);
+  const known = new Set(categories.map((c) => c.id));
+  const earlier = own.filter((b) => b.month < targetMonth && (!handled || b.month >= handled) && known.has(b.categoryId));
+  // Premier passage sur un mois déjà rempli : on ne complète rien, on ne sait pas ce qui a été retiré exprès.
+  if (!earlier.length || (!handled && alreadyFilled)) {
+    if (alreadyFilled) await setSetting('budgetsCarriedMonth', targetMonth);
     return nothing;
   }
-  if (handled === targetMonth) return nothing;
-  const known = new Set(categories.map((c) => c.id));
-  const earlier = monthly.filter((b) => b.month < targetMonth && (!handled || b.month >= handled) && known.has(b.categoryId));
-  if (!earlier.length) return nothing;
   const sourceMonth = earlier.reduce((max, b) => (b.month > max ? b.month : max), '');
   const limits = new Map(earlier.filter((b) => b.month === sourceMonth).map((b) => [b.categoryId, b.limit]));
-  const records = [...limits].map(([categoryId, limit]) => ({ id: `report-${targetMonth}-${categoryId}`, categoryId, month: targetMonth, limit }));
+  const records = [...limits].filter(([categoryId]) => !present.has(categoryId)).map(([categoryId, limit]) => ({ id: `report-${targetMonth}-${categoryId}`, categoryId, month: targetMonth, limit }));
   await dbWriteBatch(records.map((value) => ({ store: STORES.BUDGETS, type: 'put', value })));
   await setSetting('budgetsCarriedMonth', targetMonth);
   return { count: records.length, sourceMonth, ids: records.map((r) => r.id) };
@@ -136,8 +141,8 @@ async function renderMonthlyTab(container) {
   const monthBudgets = allBudgets.filter((b) => b.month === monthKey);
   const budgetByCategory = Object.fromEntries(monthBudgets.map((b) => [b.categoryId, b]));
   const prevMonthKey = monthKeyOffset(monthKey, -1);
-  const prevMonthBudgets = allBudgets.filter((b) => b.month === prevMonthKey && b.limit > 0);
-  const canCopyPrevious = monthBudgets.length === 0 && prevMonthBudgets.length > 0;
+  const prevMonthBudgets = allBudgets.filter((b) => b.month === prevMonthKey && b.limit > 0 && !budgetByCategory[b.categoryId]);
+  const canCopyPrevious = prevMonthBudgets.length > 0;
   const categories = await dbGetAll(STORES.CATEGORIES);
   const roots = categories.filter((c) => c.type === 'expense' && !c.parentId);
 
@@ -942,6 +947,7 @@ export async function generateDueRecurring() {
   // alors que les transactions de ces échéances existent déjà sur cet appareil. On ne recrée pas ce qui
   // est déjà là (même portefeuille, date, montant et note) : on avance juste la date.
   let existingKeys = null;
+  let existingIds = null;
   let walletById = null;
   const txKey = (walletId, date, amount, note) => `${walletId}|${date}|${Number(amount).toFixed(4)}|${note}`;
 
@@ -960,7 +966,9 @@ export async function generateDueRecurring() {
     }
     if (!existingKeys) {
       existingKeys = new Set();
+      existingIds = new Set((await dbGetAll(STORES.INVESTMENT_ENTRIES)).map((e) => e.id));
       for (const t of await dbGetAll(STORES.TRANSACTIONS)) {
+        existingIds.add(t.id);
         if (typeof t.note === 'string') existingKeys.add(txKey(t.walletId, t.date, t.amount, t.note));
       }
     }
@@ -986,7 +994,9 @@ export async function generateDueRecurring() {
       // Récurrence répartie : une transaction par portefeuille ; la première sert de clé d'idempotence.
       const parts = r.investmentId && Array.isArray(r.splits) && r.splits.length > 1 ? r.splits : [{ walletId: r.walletId, amount: r.amount }];
       const key = txKey(parts[0].walletId, r.nextDate, parts[0].amount, note);
-      if (existingKeys.has(key)) {
+      // Identifiant fixe par récurrence et échéance : deux appareils qui génèrent la même dépense n'en font qu'une à la fusion.
+      const baseId = `rec-${r.id}-${r.nextDate}`;
+      if (existingKeys.has(key) || existingIds.has(baseId) || existingIds.has(`${baseId}-0`) || existingIds.has(`${baseId}-e`)) {
         r.nextDate = advanceDate(r.nextDate, r.frequency, r.anchorDay);
         generated = true;
         guard++;
@@ -998,16 +1008,16 @@ export async function generateDueRecurring() {
         // openHistoryModal) — une entrée d'historique + une transaction liée (investmentId,
         // investmentMovementType), exclue des agrégats de dépenses (voir ledger.js).
         const entry = {
-          id: uuid(), investmentId: r.investmentId, type: 'contribution', amount: r.amount,
+          id: `${baseId}-e`, investmentId: r.investmentId, type: 'contribution', amount: r.amount,
           date: r.nextDate, note, walletId: parts.length === 1 ? r.walletId : null,
         };
         await dbAdd(STORES.INVESTMENT_ENTRIES, entry);
         await logAudit({ entityType: 'investmentEntry', entityId: entry.id, action: 'create', after: entry, note: t('Générée automatiquement (récurrence)') });
         const investmentCategoryId = await ensureInvestmentCategoryId('expense');
-        const splitGroupId = parts.length > 1 ? uuid() : null;
-        for (const part of parts) {
+        const splitGroupId = parts.length > 1 ? baseId : null;
+        for (const [index, part] of parts.entries()) {
           const tx = {
-            id: uuid(), type: 'expense', walletId: part.walletId, targetWalletId: null,
+            id: `${baseId}-${index}`, type: 'expense', walletId: part.walletId, targetWalletId: null,
             categoryId: investmentCategoryId, amount: part.amount, date: r.nextDate,
             note, tags: [], reconciled: false,
             investmentId: r.investmentId, investmentEntryId: entry.id, investmentMovementType: 'contribution',
@@ -1019,7 +1029,7 @@ export async function generateDueRecurring() {
         }
       } else {
         const tx = {
-          id: uuid(), type: r.type, walletId: r.walletId, targetWalletId: null,
+          id: baseId, type: r.type, walletId: r.walletId, targetWalletId: null,
           categoryId: r.categoryId, amount: r.amount, date: r.nextDate,
           note, reconciled: false, createdAt: new Date().toISOString(),
         };

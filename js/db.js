@@ -649,13 +649,13 @@ export async function importAllData(data, { merge = false, dryRun = false } = {}
   }
   if (dryRun) return Object.fromEntries(plan.map((p) => [p.store, p.rows.length]));
   if (!plan.length) return;
-  // Mode « fusionner » : les projets collectifs (un seul réglage contenant toute la liste) sont réunis par identifiant au
-  // lieu d'être remplacés en bloc par ceux de la sauvegarde — sinon importer une sauvegarde effaçait les projets locaux.
+  // Mode « fusionner » : un réglage qui contient toute une liste (projets, provisions, favoris…) est réuni avec celui de
+  // l'appareil au lieu d'être remplacé en bloc par celui de la sauvegarde — sinon importer effaçait les éléments locaux.
   if (merge) {
     const settingsPlan = plan.find((p) => p.store === STORES.SETTINGS);
-    if (settingsPlan && settingsPlan.rows.some((r) => r.key === 'groupProjects')) {
-      const localProjects = (await dbGetAll(STORES.SETTINGS)).find((r) => r.key === 'groupProjects')?.value;
-      settingsPlan.rows = settingsPlan.rows.map((r) => (r.key === 'groupProjects' ? { ...r, value: mergeProjectLists(localProjects, r.value) } : r));
+    if (settingsPlan) {
+      const local = new Map((await dbGetAll(STORES.SETTINGS)).map((r) => [r.key, r.value]));
+      settingsPlan.rows = settingsPlan.rows.map((r) => (local.has(r.key) ? { ...r, value: mergeSettingValue(r.key, local.get(r.key), r.value) } : r));
     }
   }
   // Remplacement complet : les réglages propres à CET appareil (PIN, biométrie, mot de passe de la
@@ -688,6 +688,42 @@ export async function importAllData(data, { merge = false, dryRun = false } = {}
     }
     await done;
   });
+  if (merge) await removeDuplicateBudgets();
+}
+
+function mergeSettingValue(key, local, imported) {
+  if (key === 'groupProjects') return mergeProjectLists(local, imported);
+  if (key === 'eventProvisions' || key === 'quickTemplates') {
+    const list = (value) => (Array.isArray(value) ? value.filter((x) => x && typeof x === 'object') : []);
+    const mine = list(local);
+    const ids = new Set(mine.map((x) => x.id));
+    return [...mine, ...list(imported).filter((x) => !ids.has(x.id))];
+  }
+  if (key === 'personPhones' || key === 'personReminders' || key === 'voiceClips') return { ...imported, ...local };
+  // Le mois déjà reporté le plus récent : sinon une vieille sauvegarde ferait revenir des budgets effacés depuis.
+  if (key === 'budgetsCarriedMonth') return String(local || '') > String(imported || '') ? local : imported;
+  return imported;
+}
+
+/** Une catégorie n'a qu'un budget par mois (ou par année). Deux appareils qui créent chacun le leur en laissent deux après
+    une fusion : les totaux comptaient double et la modification touchait celui qui n'était pas affiché. On garde de
+    préférence un budget saisi à la main plutôt qu'un report automatique, sinon le dernier (celui que l'écran montrait).
+    Renvoie le nombre de doublons retirés. */
+export async function removeDuplicateBudgets() {
+  const groups = new Map();
+  for (const b of await dbGetAll(STORES.BUDGETS)) {
+    const key = `${b.categoryId}|${b.month}|${b.period || ''}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(b);
+  }
+  const extra = [];
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue;
+    const kept = [...rows].reverse().find((b) => !String(b.id).startsWith('report-')) || rows[rows.length - 1];
+    extra.push(...rows.filter((b) => b !== kept));
+  }
+  if (extra.length) await dbWriteBatch(extra.map((b) => ({ store: STORES.BUDGETS, type: 'delete', value: b.id })));
+  return extra.length;
 }
 
 export async function wipeAllData() {

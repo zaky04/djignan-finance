@@ -5112,3 +5112,21 @@ catégorie. Jusqu'ici chaque budget ne voyait que les dépenses notées exacteme
 - Appliqué : budget vs réel et totaux, tendance annuelle, reste à vivre, onglets du mois et annuel, « Mon budget du
   mois », suggestions, report d'enveloppe, bilan du mois, assistant.
 - Vérifié : tests (8 ajoutés) et essai à l'écran avec des données fictives. Non vérifié sur un téléphone réel.
+
+### 31 décembre 2026 — Trois défauts d'usage à long terme (v243)
+
+Revue ciblée sur ce qui ne casse qu'avec le temps (passage à 2027, plusieurs appareils, restaurations).
+
+1. **Report des budgets bloqué** : un seul budget déjà présent sur le nouveau mois (provision, ou saisie d'avance)
+   empêchait de reconduire tous les autres. Le report complète maintenant catégorie par catégorie, ignore les budgets
+   écrits par une provision (ni blocage, ni mensualité prolongée après l'événement), et « Reprendre les budgets du mois
+   dernier » propose les catégories manquantes.
+2. **Doublons après fusion** : deux budgets pour la même catégorie et le même mois (totaux doublés, modification sans
+   effet visible) → `removeDuplicateBudgets()` au déverrouillage et après une fusion. Dépenses automatiques : identifiant
+   fixe `rec-{récurrence}-{échéance}`, deux appareils n'en créent plus deux.
+3. **Restauration « Fusionner »** : provisions, favoris, numéros, rappels, voix enregistrées et mois déjà reporté étaient
+   remplacés par ceux de la sauvegarde ; ils sont maintenant réunis (`mergeSettingValue`, `db.js`). Tout nouveau réglage
+   contenant une liste doit y être ajouté.
+
+Non traité : les budgets annuels ne sont pas reconduits d'une année à l'autre ; deux appareils installés séparément
+puis fusionnés gardent des catégories en double. Non vérifié sur un téléphone réel.
