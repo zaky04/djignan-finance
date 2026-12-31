@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import { STORES, dbGetAll, dbPut, dbAdd, dbDelete, dbWriteBatch, logAudit, getSetting, setSetting } from '../db.js';
-import { computeCategoryActuals, computeEndOfMonthForecast, computeEnvelopeCarryover, computeAnnualCategoryActuals, computeBudgetSuggestions, isDailyWallet, exceptionalCategoryIds } from '../ledger.js';
+import { computeCategoryActuals, computeEndOfMonthForecast, computeEnvelopeCarryover, computeAnnualCategoryActuals, computeBudgetSuggestions, isDailyWallet, exceptionalCategoryIds, sumWithDescendants, budgetedAncestorId } from '../ledger.js';
 import { ensureInvestmentCategoryId, wireWalletSplit } from './investments.js';
 import { renderProvisionsTab } from './provisions.js';
 import {
@@ -90,7 +90,7 @@ export async function carryOverBudgetsAndNotify() {
 /* ==========================================================================
    Onglet 1 — Budgets du mois
    ========================================================================== */
-function budgetCategoryCardHtml(cat, actual, limit, currency, carryover = null) {
+function budgetCategoryCardHtml(cat, actual, limit, currency, carryover = null, parentName = null) {
   const effectiveLimit = carryover != null ? Math.max(0, (limit || 0) + carryover) : limit;
   const pct = effectiveLimit ? percentage(actual, effectiveLimit) : 0;
   const cls = budgetProgressClass(pct);
@@ -123,6 +123,7 @@ function budgetCategoryCardHtml(cat, actual, limit, currency, carryover = null) 
         <span>${effectiveLimit ? formatPercent(pct, 0) : t('Pas de limite')}</span>
       </div>
       ${carryLabel}
+      ${parentName ? `<div class="fs-12 c-faint mt-4">${escapeHtml(t('Compris dans le budget « {name} »', { name: parentName }))}</div>` : ''}
     </div>`;
 }
 
@@ -166,10 +167,13 @@ async function renderMonthlyTab(container) {
     orderedCats.push(root);
     orderedCats.push(...categories.filter((c) => c.parentId === root.id));
   }
+  const spentById = new Map(actuals.map((a) => [a.categoryId, a.actual]));
+  const withBudget = new Set(monthBudgets.filter((b) => b.limit > 0).map((b) => b.categoryId));
   const cards = await Promise.all(orderedCats.map(async (cat) => {
-    const actual = actuals.find((a) => a.categoryId === cat.id)?.actual || 0;
+    const actual = sumWithDescendants(spentById, cat.id, categories);
+    const parentId = budgetedAncestorId(cat.id, withBudget, categories);
     const carryover = cat.envelopeMode ? await computeEnvelopeCarryover(cat.id, monthKey) : null;
-    return budgetCategoryCardHtml(cat, actual, budgetByCategory[cat.id]?.limit, forecast.currency, carryover);
+    return budgetCategoryCardHtml(cat, actual, budgetByCategory[cat.id]?.limit, forecast.currency, carryover, categories.find((c) => c.id === parentId)?.name);
   }));
   grid.innerHTML = cards.join('') || `<div class="empty-state">${t("Aucune catégorie de dépense. Créez-en dans l'onglet Catégories.")}</div>`;
 
@@ -251,8 +255,11 @@ export async function openBudgetSuggestions(targetMonthKey = monthKey) {
 
   function refreshSummary() {
     let total = 0;
-    for (const cb of checkboxes) {
-      if (cb.checked) total += safeNumber(parseFloat(inputOf(cb.dataset.bsugCheck).value));
+    const checked = new Set(checkboxes.filter((cb) => cb.checked).map((cb) => cb.dataset.bsugCheck));
+    for (const id of checked) {
+      // Une sous-catégorie cochée avec sa catégorie est déjà dans le montant de celle-ci.
+      if (checked.has(data.rows.find((r) => r.categoryId === id)?.parentId)) continue;
+      total += safeNumber(parseFloat(inputOf(id).value));
     }
     const over = data.averageIncome > 0 && total > data.averageIncome;
     summary.classList.toggle('is-over', over);
@@ -315,8 +322,11 @@ async function renderAnnualTab(container) {
   const yearBudgets = allBudgets.filter((b) => b.period === 'annual' && b.month === yearKey);
   const budgetByCategory = Object.fromEntries(yearBudgets.map((b) => [b.categoryId, b]));
   const roots = categories.filter((c) => c.type === 'expense' && !c.parentId);
-  const totalBudget = yearBudgets.reduce((s, b) => s + (b.limit || 0), 0);
-  const totalActual = actuals.filter((a) => budgetByCategory[a.categoryId]).reduce((s, a) => s + a.actual, 0);
+  const spentById = new Map(actuals.map((a) => [a.categoryId, a.actual]));
+  const withBudget = new Set(yearBudgets.filter((b) => b.limit > 0).map((b) => b.categoryId));
+  const topBudgets = yearBudgets.filter((b) => !budgetedAncestorId(b.categoryId, withBudget, categories));
+  const totalBudget = topBudgets.reduce((s, b) => s + (b.limit || 0), 0);
+  const totalActual = topBudgets.reduce((s, b) => s + sumWithDescendants(spentById, b.categoryId, categories), 0);
 
   container.innerHTML = `
     <div style="display:flex;align-items:center;gap:4px;" class="mb-14">
@@ -336,8 +346,9 @@ async function renderAnnualTab(container) {
     orderedCats.push(...categories.filter((c) => c.parentId === root.id));
   }
   const cards = orderedCats.map((cat) => {
-    const actual = actuals.find((a) => a.categoryId === cat.id)?.actual || 0;
-    return budgetCategoryCardHtml(cat, actual, budgetByCategory[cat.id]?.limit, currency);
+    const actual = sumWithDescendants(spentById, cat.id, categories);
+    const parentId = budgetedAncestorId(cat.id, withBudget, categories);
+    return budgetCategoryCardHtml(cat, actual, budgetByCategory[cat.id]?.limit, currency, null, categories.find((c) => c.id === parentId)?.name);
   });
   grid.innerHTML = cards.join('') || `<div class="empty-state">${t("Aucune catégorie de dépense. Créez-en dans l'onglet Catégories.")}</div>`;
 

@@ -55,6 +55,7 @@ function categoryRowHtml(row, report) {
       <div class="progress-track"><div class="progress-fill ${row.over ? 'is-danger' : budgetProgressClass(row.pct)}" style="width:${Math.min(row.pct, 100)}%"></div></div>
       <div class="month-budget-line fs-13 c-muted">${status}<span>${Math.round(row.pct)} %</span></div>
       ${carry}
+      ${row.nested ? `<div class="fs-12 c-faint">${escapeHtml(t('Compris dans le budget « {name} »', { name: row.parentLabel }))}</div>` : ''}
     </div>`;
 }
 

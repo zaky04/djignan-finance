@@ -3154,6 +3154,46 @@ ok('frais : un revenu n\'en est pas un', !isMobileMoneyFee({ type: 'income', mmF
   await wipeAllData();
 }
 
+// ---------- Sous-catégories dans le budget de leur catégorie ----------
+{
+  const L = await import('../js/ledger.js');
+  const { buildMonthlyRecap } = await import('../js/monthly-recap.js');
+  await wipeAllData();
+  await dbAdd(STORES.WALLETS, { id: 'w-sc', name: 'Caisse', type: 'cash', currency: 'EUR', initialBalance: 5000 });
+  for (const [id, parentId] of [['food', null], ['market', 'food'], ['resto', 'food'], ['car', null]]) {
+    await dbAdd(STORES.CATEGORIES, { id, name: id, type: 'expense', parentId });
+  }
+  const spend = (id, categoryId, amount, date) => dbAdd(STORES.TRANSACTIONS, { id, type: 'expense', walletId: 'w-sc', categoryId, amount, date });
+  await dbAdd(STORES.BUDGETS, { id: 'sc-food', categoryId: 'food', month: '2026-10', limit: 100 });
+  await dbAdd(STORES.BUDGETS, { id: 'sc-resto', categoryId: 'resto', month: '2026-10', limit: 20 });
+  await spend('s1', 'food', 10, '2026-10-02');
+  await spend('s2', 'market', 50, '2026-10-03'); // sous-catégorie SANS budget
+  await spend('s3', 'resto', 30, '2026-10-04'); // sous-catégorie AVEC budget
+
+  const rows = await L.computeBudgetVsActual('2026-10');
+  const row = (id) => rows.find((r) => r.categoryId === id);
+  eq('sous-catégories : la catégorie compte ses dépenses et celles des sous-catégories', [row('food').actual, row('food').nested, row('resto').actual, row('resto').nested], [90, false, 30, true]);
+  const total = await L.computeMonthlyBudgetSummary('2026-10');
+  eq('sous-catégories : les totaux ne comptent pas deux fois', [total.totalBudget, total.totalSpent, total.remaining], [100, 90, 10]);
+
+  const month = await L.computeMonthBudgetReport('2026-10', '2026-11-02');
+  eq('sous-catégories : « Mon budget du mois »', [month.totals.planned, month.totals.spentBudgeted, month.totals.spentOutside, month.top.every((s) => s.budgeted), month.rows.find((r) => r.categoryId === 'resto').parentLabel], [100, 90, 0, true, 'food']);
+
+  const safe = L.explainSafeToSpend({ current: 1000, upcoming: [{ type: 'expense', categoryId: 'market', amountBase: 4, name: 'x', nextDate: '2026-10-30' }] }, rows);
+  eq('sous-catégories : le reste à vivre réserve une seule fois, échéance d\'une sous-catégorie déduite', [safe.billsTotal, safe.reservedTotal, safe.safeToSpend], [4, 6, 990]);
+
+  const history = await L.computeMonthlyBudgetVsActualHistory(2026);
+  eq('sous-catégories : tendance annuelle', [history.points[9].budget, history.points[9].actual], [100, 90]);
+  const one = await L.computeMonthlyBudgetVsActualHistory(2026, 'food');
+  eq('sous-catégories : tendance d\'une catégorie', [one.points[9].budget, one.points[9].actual], [100, 90]);
+
+  const recap = buildMonthlyRecap({ monthKey: '2026-10', baseCurrency: 'EUR', wallets: await dbGetAll(STORES.WALLETS), categories: await dbGetAll(STORES.CATEGORIES), transactions: await dbGetAll(STORES.TRANSACTIONS), budgets: [{ categoryId: 'food', month: '2026-10', limit: 80 }] });
+  eq('sous-catégories : le bilan du mois voit le dépassement', recap.budgetsOver.map((b) => [b.name, Math.round(b.pct)]), [['food', 113]]);
+
+  eq('sous-catégories : le report d\'enveloppe les compte', await L.computeEnvelopeCarryover('food', '2026-11'), 10);
+  await wipeAllData();
+}
+
 // ---------- Rendu ----------
 const ul = document.getElementById('results');
 const pass = results.filter((r) => r.ok).length;

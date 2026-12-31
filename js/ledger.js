@@ -94,6 +94,38 @@ export function isExceptionalExpense(t) {
   return t.type === 'expense' && t.isExceptional === true;
 }
 
+/* ---------- Sous-catégories ----------
+   Une dépense notée dans une sous-catégorie compte dans le budget de sa catégorie, que la sous-catégorie ait ou non son
+   propre budget. Si elle en a un, c'est une limite à l'intérieur de celui de la catégorie : les totaux ne le
+   comptent pas une deuxième fois. */
+
+/** La catégorie et toutes ses sous-catégories. */
+export function categoryWithDescendants(categoryId, categories) {
+  const ids = new Set([categoryId]);
+  for (let depth = 0; depth < 4; depth++) {
+    for (const c of categories) if (c.parentId && ids.has(c.parentId)) ids.add(c.id);
+  }
+  return ids;
+}
+
+/** La plus proche catégorie parente présente dans `ids` (celles qui ont un budget), ou null. */
+export function budgetedAncestorId(categoryId, ids, categories) {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  let parentId = byId.get(categoryId)?.parentId;
+  for (let depth = 0; parentId && depth < 4; depth++) {
+    if (ids.has(parentId)) return parentId;
+    parentId = byId.get(parentId)?.parentId;
+  }
+  return null;
+}
+
+/** Somme d'une Map (catégorie → montant) sur la catégorie et ses sous-catégories. */
+export function sumWithDescendants(amountByCategory, categoryId, categories) {
+  let total = 0;
+  for (const id of categoryWithDescendants(categoryId, categories)) total += amountByCategory.get(id) || 0;
+  return total;
+}
+
 function toBase(amount, currency, rates, baseCurrency) {
   return convertAmount(amount, currency, baseCurrency, rates, baseCurrency);
 }
@@ -583,15 +615,15 @@ export async function computeMonthlyBudgetVsActualHistory(year, categoryId = nul
   for (let m = 0; m < 12; m++) {
     const monthKey = `${year}-${String(m + 1).padStart(2, '0')}`;
     const monthBudgets = budgets.filter((b) => b.month === monthKey && (!categoryId || b.categoryId === categoryId));
-    budgetTotals[m] = monthBudgets.reduce((s, b) => s + (b.limit || 0), 0);
-    const budgetedCategoryIds = new Set(monthBudgets.map((b) => b.categoryId));
+    const withBudget = new Set(monthBudgets.filter((b) => b.limit > 0).map((b) => b.categoryId));
+    budgetTotals[m] = monthBudgets.filter((b) => !budgetedAncestorId(b.categoryId, withBudget, categories)).reduce((s, b) => s + (b.limit || 0), 0);
+    const budgetedCategoryIds = new Set(monthBudgets.flatMap((b) => [...categoryWithDescendants(b.categoryId, categories)]));
     for (const t of transactions) {
       if (t.type !== 'expense' || !t.date || !t.date.startsWith(monthKey)) continue;
       if (t.debtId) continue;
       if (isInvestmentMovementExcluded(t)) continue;
       if (isExceptionalExpense(t)) continue;
-      if (categoryId) { if (t.categoryId !== categoryId) continue; }
-      else if (!budgetedCategoryIds.has(t.categoryId)) continue;
+      if (!budgetedCategoryIds.has(t.categoryId) && !(categoryId && categoryWithDescendants(categoryId, categories).has(t.categoryId))) continue;
       const cur = walletCurrency[t.walletId] || baseCurrency;
       actualTotals[m] += toBase(Number(t.amount) || 0, cur, rates, baseCurrency);
     }
@@ -605,7 +637,8 @@ export async function computeMonthlyBudgetVsActualHistory(year, categoryId = nul
   return { points, currency: baseCurrency };
 }
 
-/** Budget vs réel du mois, par catégorie budgétée. */
+/** Budget vs réel du mois, par catégorie budgétée, sous-catégories comprises. `nested` : une catégorie parente a
+    elle aussi un budget, qui contient déjà celui-ci (à laisser hors des totaux). */
 export async function computeBudgetVsActual(monthKey = currentMonthKey()) {
   const { wallets, transactions, categories, budgets, rates, baseCurrency } = await ctx();
   const walletCurrency = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
@@ -627,18 +660,21 @@ export async function computeBudgetVsActual(monthKey = currentMonthKey()) {
     actualByCategory.set(t.categoryId, (actualByCategory.get(t.categoryId) || 0) + amt);
   }
 
+  const withBudget = new Set(monthBudgets.filter((b) => b.limit > 0).map((b) => b.categoryId));
   return monthBudgets.map((b) => ({
     categoryId: b.categoryId,
+    categoryIds: [...categoryWithDescendants(b.categoryId, categories)],
+    nested: !!budgetedAncestorId(b.categoryId, withBudget, categories),
     label: catName[b.categoryId] || tr('Sans catégorie'),
     budget: b.limit,
-    actual: actualByCategory.get(b.categoryId) || 0,
+    actual: sumWithDescendants(actualByCategory, b.categoryId, categories),
   }));
 }
 
 /** Budget mensuel total : somme des plafonds attribués à chaque catégorie ce mois-ci,
     dépensé sur ces catégories budgétées, et ce qu'il reste à dépenser. */
 export async function computeMonthlyBudgetSummary(monthKey = currentMonthKey()) {
-  const rows = await computeBudgetVsActual(monthKey);
+  const rows = (await computeBudgetVsActual(monthKey)).filter((r) => !r.nested);
   const { baseCurrency } = await ctx();
   const totalBudget = rows.reduce((sum, r) => sum + (r.budget || 0), 0);
   const totalSpent = rows.reduce((sum, r) => sum + (r.actual || 0), 0);
@@ -671,43 +707,46 @@ export async function computeMonthBudgetReport(monthKey = currentMonthKey(), tod
   const daysLeft = phase === 'current' ? daysInMonth - day + 1 : 0; // aujourd'hui inclus
 
   const planned = budgets.filter((b) => b.month === monthKey && !b.period && b.limit > 0 && catById[b.categoryId] && !exceptionalIds.has(b.categoryId));
+  const withBudget = new Set(planned.map((b) => b.categoryId));
   const rows = await Promise.all(planned.map(async (b) => {
     const cat = catById[b.categoryId];
     const carryover = cat.envelopeMode ? await computeEnvelopeCarryover(cat.id, monthKey) : 0;
     const budget = Math.max(0, b.limit + carryover);
-    const actual = actualById.get(cat.id) || 0;
+    const actual = sumWithDescendants(actualById, cat.id, categories);
+    const parentId = budgetedAncestorId(cat.id, withBudget, categories);
     const remaining = budget - actual;
     const over = remaining < -CENT_TOLERANCE;
     const pct = budget > 0 ? (actual / budget) * 100 : (actual > CENT_TOLERANCE ? 100 : 0);
     return {
       categoryId: cat.id, label: cat.name, budget, carryover, actual, remaining, over, pct,
+      nested: !!parentId, parentLabel: parentId ? catById[parentId].name : null,
       near: !over && pct >= 80,
       daily: daysLeft > 0 && remaining > CENT_TOLERANCE ? remaining / daysLeft : 0,
     };
   }));
   rows.sort((a, b) => b.pct - a.pct || b.actual - a.actual);
 
-  const budgetedIds = new Set(rows.map((r) => r.categoryId));
   const spending = [...actualById.entries()]
     .filter(([, amount]) => amount > CENT_TOLERANCE)
-    .map(([categoryId, amount]) => ({ categoryId, label: catById[categoryId]?.name || tr('Sans catégorie'), amount, budgeted: budgetedIds.has(categoryId) }))
+    .map(([categoryId, amount]) => ({ categoryId, label: catById[categoryId]?.name || tr('Sans catégorie'), amount, budgeted: withBudget.has(categoryId) || !!budgetedAncestorId(categoryId, withBudget, categories) }))
     .sort((a, b) => b.amount - a.amount);
 
   const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
   const spentTotal = sum(spending, 'amount');
-  const spentBudgeted = sum(rows, 'actual');
+  const topRows = rows.filter((r) => !r.nested); // un budget de sous-catégorie est déjà dans celui de sa catégorie
+  const spentBudgeted = sum(topRows, 'actual');
   const totals = {
-    planned: sum(rows, 'budget'),
+    planned: sum(topRows, 'budget'),
     spentBudgeted,
     spentOutside: Math.max(0, spentTotal - spentBudgeted),
     spentTotal,
-    remaining: sum(rows, 'budget') - spentBudgeted,
+    remaining: sum(topRows, 'budget') - spentBudgeted,
   };
   const top = spending.slice(0, 5).map((s) => ({ ...s, share: (s.amount / spentTotal) * 100 }));
 
   let score = null;
   if (rows.length && phase !== 'future') {
-    const overrun = rows.reduce((total, r) => total + Math.max(0, -r.remaining), 0);
+    const overrun = topRows.reduce((total, r) => total + Math.max(0, -r.remaining), 0);
     const parts = {
       respected: Math.round(DISCIPLINE_POINTS.respected * (rows.filter((r) => !r.over).length / rows.length)),
       overrun: Math.round(DISCIPLINE_POINTS.overrun * (totals.planned > 0 ? Math.max(0, 1 - overrun / totals.planned) : (overrun > 0 ? 0 : 1))),
@@ -904,8 +943,9 @@ export async function computeBudgetSuggestions(monthKey = currentMonthKey()) {
   const rows = [];
   for (const c of categories) {
     if (c.type !== 'expense' || exceptionalIds.has(c.id)) continue;
-    const amounts = months.map((m) => spend.get(`${m}|${c.id}`) || 0);
-    const s = suggestBudgetFromHistory(amounts, floors.get(c.id) || 0);
+    const ids = [...categoryWithDescendants(c.id, categories)].filter((id) => !exceptionalIds.has(id));
+    const amounts = months.map((m) => ids.reduce((total, id) => total + (spend.get(`${m}|${id}`) || 0), 0));
+    const s = suggestBudgetFromHistory(amounts, sumWithDescendants(floors, c.id, categories));
     if (!s) continue;
     rows.push({ categoryId: c.id, label: c.name, parentId: c.parentId || null, currentLimit: currentLimits.get(c.id) || 0, ...s });
   }
@@ -1213,8 +1253,10 @@ export function explainSafeToSpend(forecast, budgetRows) {
   const reserved = [];
   let reservedTotal = 0;
   for (const r of budgetRows) {
+    if (r.nested) continue;
     const left = (r.budget || 0) - (r.actual || 0);
-    const amount = Math.max(0, left - (billsByCategory.get(r.categoryId) || 0));
+    const billsInside = (r.categoryIds || [r.categoryId]).reduce((total, id) => total + (billsByCategory.get(id) || 0), 0);
+    const amount = Math.max(0, left - billsInside);
     reservedTotal += amount;
     if (amount > 0.005) reserved.push({ label: r.label, amount });
   }
@@ -1261,8 +1303,9 @@ export async function getEnrichedTransactions({ limit = null, monthKey = null, w
     non dépensé (ou le dépassement) d'un mois se reporte sur le suivant, façon YNAB. Un mois sans budget
     au milieu compte comme un budget de 0 : ce qui y a été dépensé sort bien de l'enveloppe. */
 export async function computeEnvelopeCarryover(categoryId, monthKey) {
-  const { wallets, transactions, budgets, rates, baseCurrency } = await ctx();
+  const { wallets, transactions, categories, budgets, rates, baseCurrency } = await ctx();
   const walletCurrency = Object.fromEntries(wallets.map((w) => [w.id, w.currency]));
+  const inside = categoryWithDescendants(categoryId, categories);
   const priorBudgets = budgets.filter((b) => b.categoryId === categoryId && b.month < monthKey && !b.period);
   if (!priorBudgets.length) return 0;
   const firstMonth = priorBudgets.reduce((first, b) => (b.month < first ? b.month : first), priorBudgets[0].month);
@@ -1271,7 +1314,7 @@ export async function computeEnvelopeCarryover(categoryId, monthKey) {
   // "Prêt"/"Créance" n'est pas une dépense discrétionnaire. Cet oubli faisait diverger le report
   // d'enveloppe (qui l'incluait) de l'"actual" réellement affiché à l'écran (qui l'exclut déjà).
   const spent = transactions
-    .filter((t) => t.type === 'expense' && t.categoryId === categoryId && !t.debtId && !isInvestmentMovementExcluded(t) && !isExceptionalExpense(t))
+    .filter((t) => t.type === 'expense' && inside.has(t.categoryId) && !t.debtId && !isInvestmentMovementExcluded(t) && !isExceptionalExpense(t))
     .filter((t) => { const month = (t.date || '').slice(0, 7); return month >= firstMonth && month < monthKey; })
     .reduce((sum, t) => sum + toBase(Number(t.amount) || 0, walletCurrency[t.walletId] || baseCurrency, rates, baseCurrency), 0);
   return priorBudgets.reduce((sum, b) => sum + (b.limit || 0), 0) - spent;

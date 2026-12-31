@@ -75,6 +75,8 @@ export function buildSnapshot(input) {
     const out = new Map();
     for (const r of rows || []) {
       const name = keepName(r.label) ? String(r.label) : 'Other categories';
+      // Regroupées sous un même nom, une sous-catégorie et sa catégorie compteraient deux fois la même dépense.
+      if (r.nested && name === 'Other categories') continue;
       const prev = out.get(name) || { name, amount: 0, limit: 0 };
       if (valueKey === 'value') prev.amount += Number(r.value) || 0;
       else { prev.amount += Number(r.actual) || 0; prev.limit += Number(r.budget) || 0; }

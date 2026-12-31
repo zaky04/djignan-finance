@@ -2730,6 +2730,7 @@ const EN = {
   "Total réellement dépensé": "Total actually spent",
   "Conseils": "Advice",
   "Catégorie par catégorie": "Category by category",
+  "Compris dans le budget « {name} »": "Included in the “{name}” budget",
   "Aucun budget défini pour ce mois.": "No budget set for this month.",
   "sans budget": "no budget",
 };

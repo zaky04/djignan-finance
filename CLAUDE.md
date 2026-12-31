@@ -5098,3 +5098,17 @@ Rapports) et en grande partie masqués en mode simple.
   dépasse le total prévu.
 - Vérifié : tests (10 ajoutés) et essai en mode simple, ordinateur et format mobile, avec des données fictives.
   Non vérifié sur un téléphone réel.
+
+### 30 décembre 2026 (suite) — Les sous-catégories comptent dans le budget de leur catégorie (v242)
+
+Signalé : une dépense notée dans une sous-catégorie (avec ou sans budget propre) doit être déduite du budget de sa
+catégorie. Jusqu'ici chaque budget ne voyait que les dépenses notées exactement sur sa catégorie.
+
+- Règle : dépensé d'une catégorie = ses dépenses + celles de ses sous-catégories. Un budget de sous-catégorie est une
+  limite à l'intérieur de celui de la catégorie (`nested`) : **il n'entre pas dans les totaux** ni dans le budget
+  réservé du « reste à vivre ».
+- Outils communs dans `ledger.js` : `categoryWithDescendants`, `budgetedAncestorId`, `sumWithDescendants`. Tout nouveau
+  calcul comparant un budget à des dépenses doit les utiliser.
+- Appliqué : budget vs réel et totaux, tendance annuelle, reste à vivre, onglets du mois et annuel, « Mon budget du
+  mois », suggestions, report d'enveloppe, bilan du mois, assistant.
+- Vérifié : tests (8 ajoutés) et essai à l'écran avec des données fictives. Non vérifié sur un téléphone réel.

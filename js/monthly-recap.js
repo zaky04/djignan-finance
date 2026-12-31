@@ -9,7 +9,7 @@
    ========================================================================== */
 
 import { STORES, dbGetAll, getSetting, assertOwner } from './db.js';
-import { isInvestmentMovementExcluded, isExceptionalExpense, markExceptionalTransactions } from './ledger.js';
+import { categoryWithDescendants, isInvestmentMovementExcluded, isExceptionalExpense, markExceptionalTransactions } from './ledger.js';
 import { convertAmount, formatCurrency, formatMonthLabel, formatDate, monthKeyOffset } from './utils.js';
 import { t as tr } from './i18n.js';
 
@@ -56,7 +56,8 @@ export function buildMonthlyRecap({ monthKey, transactions = [], wallets = [], c
   });
 
   const budgetsOver = budgets.filter((b) => b.month === monthKey && b.limit > 0).map((b) => {
-    const spent = cur.byCategory.get(b.categoryId)?.value || 0;
+    // Sous-catégories comprises, comme partout où un budget est comparé aux dépenses.
+    const spent = [...categoryWithDescendants(b.categoryId, categories)].reduce((total, id) => total + (cur.byCategory.get(id)?.value || 0), 0);
     return { name: categories.find((c) => c.id === b.categoryId)?.name || tr('Sans catégorie'), pct: (spent / b.limit) * 100 };
   }).filter((b) => b.pct > 100).sort((a, b) => b.pct - a.pct);
 
