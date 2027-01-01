@@ -5130,3 +5130,18 @@ Revue ciblée sur ce qui ne casse qu'avec le temps (passage à 2027, plusieurs a
 
 Non traité : les budgets annuels ne sont pas reconduits d'une année à l'autre ; deux appareils installés séparément
 puis fusionnés gardent des catégories en double. Non vérifié sur un téléphone réel.
+
+### 31 décembre 2026 (suite) — Plus aucune reconduction automatique des budgets (v244)
+
+Demande de l'utilisateur : **les budgets ne doivent jamais être reconduits automatiquement**. La reconduction
+mensuelle ajoutée en v240 (et corrigée en v243) était un choix fait sans le lui demander.
+
+- Retirés : `carryOverBudgets` / `carryOverBudgetsAndNotify` (`budgets.js`), leurs deux appels (`app.js`), le réglage
+  `budgetsCarriedMonth` dans la fusion (`db.js`), le message traduit et leurs tests.
+- Gardé : le bouton **« Reprendre les budgets du mois dernier »** (geste de l'utilisateur), les provisions, le report
+  d'enveloppe (activé catégorie par catégorie) et le nettoyage des doublons — les budgets `report-…` déjà créés restent.
+- **Règle** : un nouveau mois ou une nouvelle année reste vide tant que l'utilisateur n'a rien saisi ou repris. Ne pas
+  réintroduire de report automatique sans demande explicite.
+
+Vérifié : tests 175/175 et 902/902 ; dans le navigateur (données fictives), avec un budget en novembre seulement,
+l'ouverture en décembre ne crée rien et le bouton de reprise est proposé. Pas essayé sur un vrai téléphone.

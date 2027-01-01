@@ -6,10 +6,10 @@
    de fin de mois).
    ========================================================================== */
 
-import { STORES, dbGetAll, dbPut, dbAdd, dbDelete, dbWriteBatch, logAudit, getSetting, setSetting } from '../db.js';
+import { STORES, dbGetAll, dbPut, dbAdd, dbDelete, dbWriteBatch, logAudit, getSetting } from '../db.js';
 import { computeCategoryActuals, computeEndOfMonthForecast, computeEnvelopeCarryover, computeAnnualCategoryActuals, computeBudgetSuggestions, isDailyWallet, exceptionalCategoryIds, sumWithDescendants, budgetedAncestorId } from '../ledger.js';
 import { ensureInvestmentCategoryId, wireWalletSplit } from './investments.js';
-import { renderProvisionsTab, loadProvisions } from './provisions.js';
+import { renderProvisionsTab } from './provisions.js';
 import {
   uuid, formatCurrency, formatDate, formatMonthLabel, formatPercent, escapeHtml, todayISO, localISODate,
   currentMonthKey, monthKeyOffset, percentage, budgetProgressClass, openModal, confirmDialog, showToast, safeNumber,
@@ -38,59 +38,6 @@ let monthKey = currentMonthKey();
 /** Onglet à montrer au prochain affichage de l'écran (la recherche ouvre « Provisions »). */
 export function showBudgetsTab(tab) { activeTab = tab; }
 export function resetBudgetsPeriod() { monthKey = currentMonthKey(); annualYear = new Date().getFullYear(); }
-
-/* ==========================================================================
-   Report des budgets sur le nouveau mois
-   Un budget est enregistré mois par mois : sans report, le 1er du mois la comparaison prévu / dépensé
-   disparaissait (tableau de bord, alertes, « Budget vs réel ») jusqu'à une reprise à la main.
-   ========================================================================== */
-
-/** Recopie sur `targetMonth`, pour les catégories qui n'y ont pas encore de budget, ceux du dernier mois qui en avait.
-    Une seule fois par mois (réglage `budgetsCarriedMonth`) : des budgets effacés volontairement ne reviennent pas, ni ce
-    mois-ci ni les suivants. Les budgets écrits d'avance par une provision ne comptent pas : ils ne doivent ni empêcher
-    le report des autres, ni se prolonger après l'événement. Identifiants fixes par mois et catégorie : deux appareils qui reportent ne doublent pas le total
-    à la fusion de leurs sauvegardes. Renvoie { count, sourceMonth, ids }. */
-export async function carryOverBudgets(targetMonth = currentMonthKey()) {
-  const nothing = { count: 0, sourceMonth: null, ids: [] };
-  const [budgets, categories, handled, provisions] = await Promise.all([
-    dbGetAll(STORES.BUDGETS), dbGetAll(STORES.CATEGORIES), getSetting('budgetsCarriedMonth', null), loadProvisions(),
-  ]);
-  if (handled === targetMonth) return nothing;
-  // Les budgets annuels portent l'année dans `month` : à écarter, ils ne se reportent pas.
-  const monthly = budgets.filter((b) => b.period !== 'annual' && b.limit > 0);
-  const fromProvision = (b) => provisions.some((p) => p.categoryId === b.categoryId && b.month >= (p.startMonthKey || '') && b.month <= p.eventMonthKey);
-  const own = monthly.filter((b) => !fromProvision(b));
-  const present = new Set(monthly.filter((b) => b.month === targetMonth).map((b) => b.categoryId));
-  const alreadyFilled = own.some((b) => b.month === targetMonth);
-  const known = new Set(categories.map((c) => c.id));
-  const earlier = own.filter((b) => b.month < targetMonth && (!handled || b.month >= handled) && known.has(b.categoryId));
-  // Premier passage sur un mois déjà rempli : on ne complète rien, on ne sait pas ce qui a été retiré exprès.
-  if (!earlier.length || (!handled && alreadyFilled)) {
-    if (alreadyFilled) await setSetting('budgetsCarriedMonth', targetMonth);
-    return nothing;
-  }
-  const sourceMonth = earlier.reduce((max, b) => (b.month > max ? b.month : max), '');
-  const limits = new Map(earlier.filter((b) => b.month === sourceMonth).map((b) => [b.categoryId, b.limit]));
-  const records = [...limits].filter(([categoryId]) => !present.has(categoryId)).map(([categoryId, limit]) => ({ id: `report-${targetMonth}-${categoryId}`, categoryId, month: targetMonth, limit }));
-  await dbWriteBatch(records.map((value) => ({ store: STORES.BUDGETS, type: 'put', value })));
-  await setSetting('budgetsCarriedMonth', targetMonth);
-  return { count: records.length, sourceMonth, ids: records.map((r) => r.id) };
-}
-
-/** Reporte, puis le dit à l'utilisateur, qui peut annuler. */
-export async function carryOverBudgetsAndNotify() {
-  const { count, sourceMonth, ids } = await carryOverBudgets();
-  if (!count) return;
-  notifyDataChanged('budgets');
-  showToast(t('{count} budget(s) de {month} reconduit(s) pour ce mois.', { count, month: formatMonthLabel(sourceMonth) }), {
-    duration: 9000,
-    actionLabel: t('Annuler'),
-    onAction: async () => {
-      await dbWriteBatch(ids.map((value) => ({ store: STORES.BUDGETS, type: 'delete', value })));
-      notifyDataChanged('budgets');
-    },
-  });
-}
 
 /* ==========================================================================
    Onglet 1 — Budgets du mois

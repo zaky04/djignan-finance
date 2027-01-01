@@ -700,14 +700,12 @@ function mergeSettingValue(key, local, imported) {
     return [...mine, ...list(imported).filter((x) => !ids.has(x.id))];
   }
   if (key === 'personPhones' || key === 'personReminders' || key === 'voiceClips') return { ...imported, ...local };
-  // Le mois déjà reporté le plus récent : sinon une vieille sauvegarde ferait revenir des budgets effacés depuis.
-  if (key === 'budgetsCarriedMonth') return String(local || '') > String(imported || '') ? local : imported;
   return imported;
 }
 
 /** Une catégorie n'a qu'un budget par mois (ou par année). Deux appareils qui créent chacun le leur en laissent deux après
     une fusion : les totaux comptaient double et la modification touchait celui qui n'était pas affiché. On garde de
-    préférence un budget saisi à la main plutôt qu'un report automatique, sinon le dernier (celui que l'écran montrait).
+    préférence un budget saisi à la main plutôt qu'un ancien report automatique, sinon le dernier (celui que l'écran montrait).
     Renvoie le nombre de doublons retirés. */
 export async function removeDuplicateBudgets() {
   const groups = new Map();

@@ -447,7 +447,6 @@ const EN = {
   'Solde actuel : {amount}': 'Current balance: {amount}',
   "Aucune catégorie de dépense. Créez-en dans l'onglet Catégories.": 'No expense category. Create one in the Categories tab.',
   '{count} budget(s) repris du mois dernier.': '{count} budget(s) reused from last month.',
-  '{count} budget(s) de {month} reconduit(s) pour ce mois.': '{count} budget(s) from {month} carried over to this month.',
   'Budget mis à jour.': 'Budget updated.',
   'Année précédente': 'Previous year',
   'Année suivante': 'Next year',

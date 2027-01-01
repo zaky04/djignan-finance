@@ -34,7 +34,7 @@ import { REQUIRE_ACTIVATION_CODE, ACTIVATION_CODE_HASH } from './activation-conf
 import { renderDashboard, initDashboardModule, DASHBOARD_PANEL_DEFAULTS } from './modules/dashboard.js';
 import { renderWallets, initWalletsModule, openWalletModal } from './modules/wallets.js';
 import { renderTransactions, initTransactionsModule, openQuickAdd, resetTransactionsMonth } from './modules/transactions.js';
-import { renderBudgets, initBudgetsModule, generateDueRecurring, resetBudgetsPeriod, carryOverBudgetsAndNotify } from './modules/budgets.js';
+import { renderBudgets, initBudgetsModule, generateDueRecurring, resetBudgetsPeriod } from './modules/budgets.js';
 import { renderSavings, initSavingsModule } from './modules/savings.js';
 import { renderInvestments, initInvestmentsModule } from './modules/investments.js';
 import { renderDebts, initDebtsModule, ensureDebtCategoryId, LEGACY_DEBT_CATEGORY_NAME } from './modules/debts.js';
@@ -136,7 +136,6 @@ async function handleDayRollover() {
   // Récurrences du nouveau jour : propriétaire seulement (l'aidant ne peut pas écrire) ; sinon elles seront générées au prochain déverrouillage.
   if (appState.role === 'owner') {
     try { await generateDueRecurring(); } catch (err) { console.warn('[Récurrences]', err); }
-    try { await carryOverBudgetsAndNotify(); } catch (err) { console.warn('[Report des budgets]', err); }
   }
   VIEW_RENDERERS[appState.currentView]?.();
 }
@@ -934,7 +933,6 @@ async function onUnlocked({ role = 'owner' } = {}) {
   try {
     await removeDuplicateBudgets().catch((err) => console.warn('[Budgets en double]', err));
     await generateDueRecurring();
-    await carryOverBudgetsAndNotify().catch((err) => console.warn('[Report des budgets]', err));
   } finally { setAccessRole(role); }
   // Mode discret : les montants sont masqués dès l'ouverture (dans le métro, au bureau…) — l'œil de la barre du haut
   // les réaffiche d'un geste. Non mémorisé : ça ne change pas le choix manuel enregistré pour les autres cas.
